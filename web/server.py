@@ -47,6 +47,8 @@ PORT = int(os.environ.get("LAB_WEB_PORT", "8443"))
 CERT = os.environ.get("LAB_WEB_CERT", "/etc/ludus-lab/tls/cert.pem")
 KEY = os.environ.get("LAB_WEB_KEY", "/etc/ludus-lab/tls/key.pem")
 CA = os.environ.get("LAB_WEB_CA", "/etc/ludus-lab/tls/ca.crt")
+MCP_PORT = int(os.environ.get("LAB_MCP_PORT", "8444"))
+MCP_TOKEN = os.environ.get("LAB_MCP_TOKEN", "")
 PLAIN_HTTP = os.environ.get("LAB_WEB_PLAIN_HTTP") == "1"
 PROXMOX_URL = os.environ.get("PROXMOX_URL", "https://127.0.0.1:8006").rstrip("/")
 PROXMOX_NODE = os.environ.get("PROXMOX_NODE", "")
@@ -486,6 +488,24 @@ def cert_info():
         info["expires"] = ssl._ssl._test_decode_cert(CA).get("notAfter")
     except (OSError, AttributeError, ValueError):
         pass
+    return info
+
+
+def mcp_info(is_admin=False):
+    """Connector details for the 'build from Claude Desktop' panel: whether the
+    MCP server is set up and reachable, its port and path, and the CA to trust.
+    The bearer token is returned to an admin only - it can build and destroy."""
+    info = {"available": bool(MCP_TOKEN), "port": MCP_PORT, "path": "/mcp",
+            "ca_download": "/ca.crt", "running": False}
+    if not MCP_TOKEN:
+        return info
+    try:
+        with socket.create_connection(("127.0.0.1", MCP_PORT), timeout=0.6):
+            info["running"] = True
+    except OSError:
+        info["running"] = False
+    if is_admin:
+        info["token"] = MCP_TOKEN
     return info
 
 
@@ -1123,6 +1143,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         ("GET", r"/api/wireguard", "wireguard", True),
         ("GET", r"/api/updates", "updates", True),
         ("GET", r"/api/cert", "cert", True),
+        ("GET", r"/api/mcp", "mcp", True),
         ("POST", r"/api/update", "update", True),
         ("POST", r"/api/refresh", "refresh", True),
         ("POST", r"/api/reset", "reset", True),
@@ -1270,6 +1291,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def api_cert(self, user):
         self._json(200, cert_info())
+
+    def api_mcp(self, user):
+        self._json(200, mcp_info(self._is_admin()))
 
     def api_update(self, user):
         if not self._is_admin():

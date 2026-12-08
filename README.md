@@ -449,6 +449,10 @@ logic and the same certificate, runs as the same unprivileged user, and every
 call must carry a bearer token. It's a node service only: it never deploys a lab
 on its own — Claude plans a lab and you confirm before anything is built.
 
+The easiest way to set it up: open the GUI's **Connect** page, which shows the
+config below with your token already filled in, plus a one-click certificate
+download — copy it, drop it in, done. The manual version, for reference:
+
 It's reached over your LAN through `mcp-remote`. Add this to Claude Desktop's
 `claude_desktop_config.json` (Settings → Developer → Edit Config), then restart
 the app:

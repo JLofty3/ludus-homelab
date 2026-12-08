@@ -509,11 +509,9 @@ UNIT
   sleep 2
   if systemctl is-active --quiet ludus-lab-mcp; then
     ok "MCP server running at https://$NODE_IP:$MCP_PORT/mcp"
-    say "   Add it in Claude Desktop (claude_desktop_config.json) over your LAN:"
-    say "     \"ludus-lab-builder\": { \"command\": \"npx\", \"args\": [\"-y\", \"mcp-remote\","
-    say "       \"https://$NODE_IP:$MCP_PORT/mcp\", \"--header\", \"Authorization: Bearer $MCP_TOKEN\"],"
-    say "       \"env\": { \"NODE_EXTRA_CA_CERTS\": \"<path to your lab-builder-ca.crt>\" } }"
-    say "   Keep that token private - it can build and destroy labs. Full steps are in the README."
+    say "   To drive the builder from Claude Desktop, open the GUI's Connect page:"
+    say "   it has a ready-to-paste config with your token already filled in. (Full"
+    say "   steps are in the README; the token also lives in $WEB_ETC/env.)"
   else
     warn "The MCP server didn't start. See: journalctl -u ludus-lab-mcp -n 30"
   fi

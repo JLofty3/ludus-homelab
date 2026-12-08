@@ -1174,7 +1174,76 @@
           h("tbody", {}, creds.map(([m, u, p]) => h("tr", {}, h("td", { text: m }), h("td", { text: u }), h("td", { text: p }))))),
         h("p", { class: "help", text: "Security tool logins (Kibana, Wazuh, Velociraptor) are on each lab's page. These passwords are deliberately weak: keep labs on their private networks." })),
       certPanel(),
+      mcpPanel(),
     ));
+  }
+
+  function mcpPanel() {
+    const host = location.hostname || "<node-ip>";
+    let realToken = "", port = 8444, shown = false;
+    const statusEl = h("span", { text: "checking…" });
+    const block = h("pre", { class: "mcp-config", text: "" });
+    const reveal = h("button", { class: "btn btn-quiet btn-sm", type: "button", text: "Reveal token" });
+    const copyBtn = h("button", { class: "btn btn-build btn-sm", type: "button", text: "Copy config" });
+    const dl = h("a", { class: "btn btn-sm", href: "/ca.crt", download: "lab-builder-ca.crt" },
+      icon("download"), " Download the certificate");
+
+    const cfg = (token) => JSON.stringify({
+      mcpServers: {
+        "ludus-lab-builder": {
+          command: "npx",
+          args: ["-y", "mcp-remote", "https://" + host + ":" + port + "/mcp",
+            "--header", "Authorization: Bearer " + token],
+          env: { NODE_EXTRA_CA_CERTS: "/absolute/path/to/lab-builder-ca.crt" },
+        },
+      },
+    }, null, 2);
+    const render = () => { block.textContent = cfg(shown && realToken ? realToken : "•".repeat(16)); };
+    reveal.addEventListener("click", () => {
+      shown = !shown; reveal.textContent = shown ? "Hide token" : "Reveal token"; render();
+    });
+    copyBtn.addEventListener("click", () => copy(cfg(realToken)));
+
+    const body = h("div", { class: "cert-body" },
+      h("p", {}, "Status: ", statusEl),
+      h("p", { text: "Drive the builder by chatting with Claude in Claude Desktop — it calls tools to plan and build labs for you. Add this to Claude Desktop’s config (Settings → Developer → Edit Config), then restart it:" }),
+      block,
+      h("div", { class: "toolbar" }, copyBtn, reveal, dl),
+      h("ol", { class: "cert-steps" },
+        h("li", {}, "Download the certificate above and set ", h("code", { text: "NODE_EXTRA_CA_CERTS" }),
+          " to its full path on your computer, so Node trusts this node."),
+        h("li", { text: "Paste the config and restart Claude Desktop." }),
+        h("li", { text: "Ask Claude to build a lab — it shows you the plan (RAM, time, warnings) before building." })),
+      h("p", { class: "muted", text: "Keep the token private — it can build and destroy labs. LAN only: don’t forward this port to the internet." }));
+
+    const panel = h("div", { class: "panel" },
+      h("h3", {}, icon("spark"), " Build labs from Claude Desktop"), body);
+
+    (async () => {
+      try {
+        const info = await api("GET", "/api/mcp");
+        if (!info || !info.available) {
+          body.replaceChildren(h("p", { class: "help" }, icon("warning"),
+            " The MCP server isn’t set up on this node yet. Re-run setup.sh, then reload this page."));
+          return;
+        }
+        port = info.port || 8444;
+        realToken = info.token || "";
+        statusEl.textContent = info.running ? "running" : "not reachable — check journalctl -u ludus-lab-mcp";
+        statusEl.className = info.running ? "mcp-ok" : "muted";
+        if (!realToken) {
+          reveal.remove();
+          copyBtn.remove();
+          block.textContent = cfg("<ask an admin for the token>");
+        } else {
+          render();
+        }
+      } catch (err) {
+        statusEl.textContent = "unavailable";
+      }
+    })();
+
+    return panel;
   }
 
   function certPanel() {

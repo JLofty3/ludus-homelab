@@ -359,6 +359,10 @@ details[open] > summary::before { transform: rotate(90deg); }
 .cert-steps li { line-height: 1.45; }
 .cert-os .cmd { margin-top: 6px; }
 
+/* ---------- build-from-Claude-Desktop (MCP) panel ---------- */
+.mcp-config { margin: 10px 0; padding: 12px 14px; background: var(--sunk); border: 1px solid var(--line); border-radius: var(--r-sm); font: 0.78rem/1.5 var(--mono); white-space: pre; overflow-x: auto; color: var(--ink); }
+.mcp-ok { color: var(--ok, #3fb950); font-weight: 600; }
+
 .log { margin: 0; padding: 14px; max-height: 420px; overflow: auto; background: var(--sunk); border: 1px solid var(--line); border-radius: var(--r-sm); font: 0.78rem/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
 .inline-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
 .inline-form .field { min-width: 200px; flex: 1; }
