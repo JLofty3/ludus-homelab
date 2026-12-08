@@ -1,0 +1,15 @@
+galaxy_info:
+  role_name: homelab_caldera
+  author: homelab
+  description: >-
+    Installs MITRE CALDERA, the open-source automated adversary-emulation
+    platform, on a Debian server in the range. It runs the CALDERA server (web
+    UI + API) under systemd; operators drive emulations from its own interface.
+    Installs the platform from its official source only.
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Debian
+      versions:
+        - all
+dependencies: []

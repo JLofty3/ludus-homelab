@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+"""
+Lab builder MCP server.
+
+Exposes the lab builder's actions as MCP tools so an assistant (Claude Desktop
+over your LAN, via a custom connector / mcp-remote) can list the catalogue,
+plan a lab, build it, check on it and tear it down - by calling tools, not by
+clicking the GUI. All the real work still goes through lib/labcore.py and the
+web layer's own planning helpers, so the MCP path and the GUI path stay in
+lock-step and the node keeps doing the validating.
+
+It speaks Streamable HTTP (the current remote-MCP transport) and runs as its own
+unprivileged systemd service alongside the web GUI, sharing the same TLS cert.
+Every request must carry a bearer token (LAB_MCP_TOKEN); the token is minted by
+setup.sh and printed with the connector instructions.
+
+Settings come from environment variables (see setup.sh):
+  LAB_MCP_BIND, LAB_MCP_PORT     where to listen (0.0.0.0:8444)
+  LAB_MCP_TOKEN                  the bearer token callers must present
+  LAB_MCP_PATH                   the HTTP path to serve MCP on (default /mcp)
+  LAB_WEB_CERT, LAB_WEB_KEY      TLS certificate and key (shared with the GUI)
+  LAB_MCP_PLAIN_HTTP=1           serve plain HTTP (testing only)
+"""
+
+import os
+import secrets
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+for _candidate in (os.environ.get("LAB_LIB"), os.path.join(HERE, "..", "lib"), "/opt/ludus-homelab/lib"):
+    if _candidate and os.path.isfile(os.path.join(_candidate, "labcore.py")):
+        sys.path.insert(0, os.path.abspath(_candidate))
+        break
+sys.path.insert(0, HERE)  # so we can reuse the web layer's planning helpers
+
+import labcore as core      # noqa: E402
+import server as web        # noqa: E402  (import-safe: its main() is guarded)
+
+BIND = os.environ.get("LAB_MCP_BIND", "0.0.0.0")
+PORT = int(os.environ.get("LAB_MCP_PORT", "8444"))
+PATH = os.environ.get("LAB_MCP_PATH", "/mcp")
+TOKEN = os.environ.get("LAB_MCP_TOKEN", "")
+CERT = os.environ.get("LAB_WEB_CERT", "/etc/ludus-lab/tls/cert.pem")
+KEY = os.environ.get("LAB_WEB_KEY", "/etc/ludus-lab/tls/key.pem")
+PLAIN_HTTP = os.environ.get("LAB_MCP_PLAIN_HTTP") == "1"
+
+
+# --------------------------------------------------------------------------
+# Errors surfaced to the model are plain strings; anything from labcore/web is
+# wrapped so a failure reads as a sentence, not a stack trace.
+# --------------------------------------------------------------------------
+class ToolError(Exception):
+    pass
+
+
+def _guard(fn, *a, **k):
+    try:
+        return fn(*a, **k)
+    except web.ApiError as exc:
+        raise ToolError(getattr(exc, "message", str(exc)))
+    except core.LudusError as exc:
+        raise ToolError(f"Ludus error: {exc}")
+
+
+# --------------------------------------------------------------------------
+# The MCP app. FastMCP speaks the protocol for us; we only describe tools.
+# A bearer-token verifier makes the server an OAuth2.1 resource server: it
+# checks the token it's handed and never issues one.
+# --------------------------------------------------------------------------
+def build_app():
+    # mcp 2.x: FastMCP was renamed MCPServer; host/port/transport options moved
+    # to streamable_http_app() (see main). Auth is done here with a small bearer
+    # guard rather than the SDK's OAuth flow, so a static LAN token works with
+    # mcp-remote's --header and nothing tries to negotiate OAuth.
+    from mcp.server.mcpserver import MCPServer
+    mcp = MCPServer(
+        "ludus-lab-builder",
+        version=core.VERSION,
+        instructions=(
+            "Build and manage Ludus cyber-range labs on this Proxmox node. "
+            "Call list_labs to see the catalogue and each lab's options, plan_lab "
+            "to validate a choice and get the build plan (RAM, templates, time), "
+            "then build_lab to deploy it. Use list_ranges / range_status to follow "
+            "a build and destroy_lab to tear one down. Always plan_lab before "
+            "build_lab and report the plan's warnings to the user first."
+        ),
+    )
+    register_tools(mcp)
+    return mcp
+
+
+def _bearer_guard(app, token):
+    """Wrap an ASGI app so every HTTP request must carry Authorization: Bearer
+    <token>. No OAuth metadata is advertised, so a client just presents the
+    static token as a header. A missing/wrong token gets a plain 401."""
+    async def guarded(scope, receive, send):
+        if scope.get("type") == "http" and token:
+            headers = dict(scope.get("headers") or [])
+            auth = headers.get(b"authorization", b"").decode("latin-1")
+            presented = auth[7:] if auth[:7].lower() == "bearer " else ""
+            if not (presented and secrets.compare_digest(presented, token)):
+                await send({"type": "http.response.start", "status": 401,
+                            "headers": [(b"content-type", b"text/plain; charset=utf-8")]})
+                await send({"type": "http.response.body", "body": b"Unauthorized"})
+                return
+        await app(scope, receive, send)
+    return guarded
+
+
+def register_tools(mcp):
+    # ---- Read-only: catalogue, capacity, status ----------------------------
+    @mcp.tool()
+    def list_labs() -> dict:
+        """List the lab catalogue: every blueprint with its title, blurb, the
+        options you can set (field schema) and its base size. Start here to see
+        what can be built and what each lab accepts."""
+        return _guard(web.catalog_payload)
+
+    @mcp.tool()
+    def node_status() -> dict:
+        """The node's current capacity and what's running: total/free RAM,
+        the labs (ranges) that exist and their state, and template build states.
+        Check this before planning a big lab."""
+        total, avail = core.host_memory_gb()
+        return {
+            "memory_gb": {"total": total, "available": avail},
+            "ranges": _guard(web.labs_payload),
+            "templates": _guard(core.template_states),
+        }
+
+    @mcp.tool()
+    def list_ranges() -> list:
+        """The labs that currently exist on the node, with their deploy state."""
+        return _guard(web.labs_payload)
+
+    @mcp.tool()
+    def range_status(range_id: str) -> dict:
+        """Deploy state and machine list for one lab, by its range id."""
+        rid = _clean_id(range_id)
+        for r in _guard(web.labs_payload):
+            if r.get("id") == rid or r.get("range_id") == rid:
+                return r
+        raise ToolError(f"No lab called {rid!r}. Use list_ranges to see what exists.")
+
+    # ---- Plan, build, destroy ---------------------------------------------
+    @mcp.tool()
+    def plan_lab(blueprint: str, options: dict | None = None,
+                 addons: list | None = None, ram_profile: str = "standard") -> dict:
+        """Validate a lab choice and return the build plan WITHOUT building:
+        the machines and network, RAM needed vs free, templates that must be
+        built first, missing roles, a time estimate and any warnings. Call this
+        before build_lab and show the user the warnings. `blueprint` is a
+        catalogue blueprint id; `options` are its fields from list_labs."""
+        body = {"blueprint": blueprint, "options": options or {},
+                "addons": addons or [], "ram_profile": ram_profile}
+        return _guard(web.plan_payload, body)
+
+    @mcp.tool()
+    def build_lab(blueprint: str, range_id: str, name: str = "",
+                  options: dict | None = None, addons: list | None = None,
+                  ram_profile: str = "standard") -> dict:
+        """Deploy a lab. This starts a real build on the node, so plan_lab first
+        and confirm with the user. `range_id` is a short unique id for the new
+        lab (see plan_lab's suggested_id). Fails cleanly if templates or roles
+        are missing or the id is taken."""
+        body = {"blueprint": blueprint, "range_id": _clean_id(range_id),
+                "name": name, "options": options or {},
+                "addons": addons or [], "ram_profile": ram_profile}
+        return _guard(web.build_lab, body)
+
+    @mcp.tool()
+    def destroy_lab(range_id: str) -> dict:
+        """Tear down a lab and free its resources. Destructive and not
+        reversible - confirm with the user first."""
+        rid = _clean_id(range_id)
+        _guard(core.ludus, "range", "rm-range", "-r", rid, "--no-prompt", "--force")
+        return {"range_id": rid, "message": f"Teardown started for {rid}."}
+
+    # ---- Adversary emulation: hand off to the installed frameworks ---------
+    @mcp.tool()
+    def emulation_info() -> dict:
+        """How adversary emulation works in a detection lab: which engines the
+        lab can install (Atomic Red Team and/or MITRE CALDERA), and how to drive
+        them. The technique and APT content comes from those frameworks' own
+        ATT&CK-mapped libraries - this server points at them, it doesn't ship
+        its own attack content."""
+        return EMULATION_INFO
+
+
+def _clean_id(range_id):
+    rid = str(range_id or "").strip()
+    if not rid or any(c for c in rid if not (c.isalnum() or c in "-_")):
+        raise ToolError("A lab id is letters, numbers, dashes or underscores.")
+    return rid
+
+
+# Static, non-executable description of the emulation options. The actual
+# techniques live in the frameworks installed by the detection-lab roles.
+EMULATION_INFO = {
+    "purpose": "Generate detectable, ATT&CK-mapped activity inside an isolated "
+               "range so your SIEM (Wazuh/Elastic), Sysmon and Velociraptor have "
+               "something to detect and hunt. Everything stays on the range's "
+               "private VLANs.",
+    "engines": [
+        {"id": "atomic", "name": "Atomic Red Team",
+         "what": "Red Canary's library of small, documented, ATT&CK-mapped tests, "
+                 "run on a Windows endpoint with Invoke-AtomicTest by technique id. "
+                 "Each test documents its own cleanup.",
+         "drive": "Run a technique by its ATT&CK id on an endpoint in the range; "
+                  "the framework supplies the procedure."},
+        {"id": "caldera", "name": "MITRE CALDERA",
+         "what": "MITRE's automated emulation platform: a server plus agents that "
+                 "chain abilities into operations, including adversary profiles "
+                 "modelled on real groups.",
+         "drive": "Start an operation from a built-in adversary profile against "
+                  "the agents in the range, from CALDERA's own UI/API."},
+    ],
+    "detection_loop": "After running something, pivot in your SIEM on the matching "
+                      "ATT&CK technique id. Atomic Red Team and CALDERA both publish "
+                      "the technique-to-data-source mapping; MITRE ATT&CK lists the "
+                      "data sources and detections per technique.",
+    "safety": "Snapshot the range before a run and revert after, so the lab resets "
+              "cleanly. Only ever run against machines inside the range.",
+}
+
+
+def main():
+    if not TOKEN and not PLAIN_HTTP:
+        print("Refusing to start: LAB_MCP_TOKEN is empty (no auth). "
+              "Set a token, or LAB_MCP_PLAIN_HTTP=1 for local testing.", file=sys.stderr)
+        sys.exit(1)
+    try:
+        import uvicorn
+        from mcp.server.transport_security import TransportSecuritySettings
+    except ImportError:
+        print("The MCP SDK / uvicorn isn't installed. Re-run setup.sh with internet "
+              "access, or install into the service's venv.", file=sys.stderr)
+        sys.exit(1)
+
+    # DNS-rebinding protection: keep it on, limited to the hosts/origins setup.sh
+    # knows about (the node IP + hostname). With none configured (local testing)
+    # it's off, since there's no node identity to pin to.
+    hosts = [h.strip() for h in os.environ.get("LAB_MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
+    origins = [o.strip() for o in os.environ.get("LAB_MCP_ALLOWED_ORIGINS", "").split(",") if o.strip()]
+    if hosts or origins:
+        sec = TransportSecuritySettings(enable_dns_rebinding_protection=True,
+                                        allowed_hosts=hosts or ["*"], allowed_origins=origins or ["*"])
+    else:
+        sec = TransportSecuritySettings(enable_dns_rebinding_protection=False,
+                                        allowed_hosts=[], allowed_origins=[])
+
+    mcp = build_app()
+    app = mcp.streamable_http_app(streamable_http_path=PATH, json_response=True,
+                                  stateless_http=True, host=BIND, transport_security=sec)
+    app = _bearer_guard(app, TOKEN)
+    ssl_args = {}
+    scheme = "http"
+    if not PLAIN_HTTP:
+        ssl_args = {"ssl_certfile": CERT, "ssl_keyfile": KEY}
+        scheme = "https"
+    print(f"Lab builder MCP server {core.VERSION} listening on {scheme}://{BIND}:{PORT}{PATH}", flush=True)
+    uvicorn.run(app, host=BIND, port=PORT, log_level="warning", **ssl_args)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,11 @@
+---
+# Where the framework and its atomics library are installed on the endpoint.
+atomic_install_path: 'C:\AtomicRedTeam'
+
+# Also download the atomics library (the technique test definitions). Without it
+# the framework is present but has nothing to run.
+atomic_get_atomics: true
+
+# Make Invoke-AtomicTest available in every PowerShell session by importing the
+# module from the all-users profile.
+atomic_import_in_profile: true

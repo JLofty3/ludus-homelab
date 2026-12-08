@@ -17,7 +17,7 @@ import tempfile
 
 import yaml
 
-VERSION = "1.9.0"
+VERSION = "1.10.0"
 LUDUS = os.environ.get("LUDUS_BIN", "ludus")
 KEY_FILES = [p for p in (os.environ.get("LAB_KEY_FILE"), "/root/.config/ludus-lab/env", "/etc/ludus-lab/env") if p]
 DEFAULT_ROUTER_TEMPLATE = "debian-13-x64-server-template"
@@ -729,6 +729,93 @@ def apply_ad_basic(cfg, o):
     machines.sort(key=rank)
 
 
+# --------------------------------------------------------------------------
+# Detection / purple-team lab. An AD base plus a MITRE CALDERA server, with the
+# emulation engine selectable. The attack techniques come from the installed
+# frameworks (Atomic Red Team / CALDERA); this just wires the agents onto the
+# right machines. Pair with a SIEM add-on to collect the telemetry.
+# --------------------------------------------------------------------------
+DETLAB_ENGINES = [
+    ("atomic", "Atomic Red Team", "ATT&CK technique tests on the endpoints (no extra VM)"),
+    ("caldera", "MITRE CALDERA", "An automated emulation server on the tools VLAN"),
+    ("both", "Both", "Atomic on the endpoints and a CALDERA server"),
+]
+
+
+def _detlab_parts(cfg):
+    machines = vms(cfg)
+    dc = next((v for v in machines if (v.get("domain") or {}).get("role") == "primary-dc"), None)
+    workstations = [v for v in machines if hostname_matches(v, "WS")]
+    # The CALDERA box has no trailing digit, so match it by role (or its hostname).
+    caldera = next((v for v in machines
+                    if any("homelab_caldera" in str(r) for r in role_names(v))
+                    or str(v.get("hostname", "")).lower() == "caldera"), None)
+    return machines, dc, workstations, caldera
+
+
+def schema_detection_lab(cfg):
+    machines, dc, workstations, caldera = _detlab_parts(cfg)
+    if not dc or not workstations:
+        return []
+    return [
+        {"key": "engine", "type": "select", "label": "Emulation engine", "default": "both",
+         "choices": DETLAB_ENGINES, "group": "Emulation",
+         "help": "Which framework generates the activity. The technique and APT content "
+                 "comes from the frameworks' own ATT&CK-mapped libraries."},
+        {"key": "domain", "type": "text", "label": "Domain name", "default": dc["domain"]["fqdn"],
+         "validate": "fqdn", "group": "Domain", "help": "e.g. detect.lan."},
+        {"key": "dc_template", "type": "template", "catalog": "windows_server",
+         "label": "Domain controller version", "default": dc["template"], "group": "Domain"},
+        {"key": "workstations", "type": "int", "label": "Windows endpoints", "min": 1, "max": 3,
+         "default": len(workstations), "group": "Endpoints",
+         "help": "The machines the activity runs on. About 6 GB each."},
+        {"key": "ws_template", "type": "template", "catalog": "windows_client",
+         "label": "Endpoint version", "default": workstations[0]["template"], "group": "Endpoints"},
+    ]
+
+
+def apply_detection_lab(cfg, o):
+    machines, dc, workstations, caldera = _detlab_parts(cfg)
+    if not dc or not workstations:
+        return
+    fqdn = o["domain"].lower()
+    for vm in machines:
+        if vm.get("domain"):
+            vm["domain"]["fqdn"] = fqdn
+    dc["template"] = o["dc_template"]
+    if "win2025" in dc["template"]:
+        defaults = cfg.setdefault("defaults", {})
+        defaults.setdefault("ad_domain_functional_level", "WinThreshold")
+        defaults.setdefault("ad_forest_functional_level", "WinThreshold")
+
+    engine = o["engine"]
+    base = workstations[0]
+    base["template"] = o["ws_template"]
+    for vm in workstations:
+        machines.remove(vm)
+
+    new_ws = []
+    for i in range(1, o["workstations"] + 1):
+        ws = copy.deepcopy(base)
+        ws["vm_name"] = "{{ range_id }}-ws%02d" % i
+        ws["hostname"] = "WS%02d" % i
+        ws["ip_last_octet"] = free_octet(cfg, base["vlan"], base["ip_last_octet"] + i - 1)
+        ws.pop("roles", None)
+        # Atomic Red Team runs on the endpoints; add its role when selected.
+        if engine in ("atomic", "both"):
+            add_role(ws, "homelab.homelab_atomic")
+        machines.append(ws)
+        new_ws.append(ws)
+
+    # The CALDERA server VM is only needed when the engine uses it.
+    if caldera and engine == "atomic":
+        remove_vm(cfg, caldera)
+
+    def rank(v):
+        return 0 if v is dc else 1 if v in new_ws else 2
+    machines.sort(key=rank)
+
+
 def _net_parts(cfg):
     machines = vms(cfg)
     return machines, {name: [v for v in machines if hostname_matches(v, name)] for name in ("web", "app", "db", "jump")}
@@ -1009,6 +1096,13 @@ KNOWN_LABS = [
     {"suffix": "/ad-basic", "title": "Basic Active Directory lab", "range_id": "ad",
      "blurb": "A domain controller, workstations, an optional member server and Kali. Pick the Windows versions.",
      "schema": schema_ad_basic, "apply": apply_ad_basic},
+    {"suffix": "/detection-lab", "title": "Detection lab", "range_id": "det",
+     "blurb": "A purple-team range: a domain, Windows endpoints and a MITRE CALDERA server, with "
+              "Atomic Red Team and/or CALDERA to generate ATT&CK-mapped telemetry. Pick the engine when you build.",
+     "note": "Add a SIEM add-on (Wazuh or Elastic) to collect the telemetry. After it deploys, run Atomic "
+             "Red Team on the endpoints or drive CALDERA from its server on the tools VLAN (port 8888), then "
+             "hunt the activity in your SIEM by ATT&CK technique id. Everything stays on the range's private VLANs.",
+     "schema": schema_detection_lab, "apply": apply_detection_lab},
     {"suffix": "/goad", "title": "GOAD - Game of Active Directory", "range_id": "goad",
      "blurb": "A deliberately vulnerable multi-domain AD lab: 5 Windows servers and Kali. "
               "Windows versions stay on the tested Server 2022 build.",
@@ -1430,6 +1524,10 @@ def build_time_estimate(cfg, states):
             vm_min += 6    # add the repo + install Jellyfin
         elif "homelab_samba" in names:
             vm_min += 3    # install and configure Samba
+        elif "homelab_caldera" in names:
+            vm_min += 18   # clone CALDERA, build the venv and the web UI
+        if "homelab_atomic" in names:
+            vm_min += 5    # install the framework + atomics on the endpoint
         # Chocolatey app installs are the slow extra, ~1 min each, capped.
         win = vm.get("windows") or {}
         if isinstance(win, dict):

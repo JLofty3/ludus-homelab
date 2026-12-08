@@ -1,0 +1,84 @@
+---
+# Install MITRE CALDERA from its official repository and run it under systemd.
+# This installs the platform only; operations are launched later from CALDERA's
+# own UI/API. Project: https://github.com/mitre/caldera (Apache-2.0).
+
+- name: Install prerequisites
+  ansible.builtin.apt:
+    name:
+      - git
+      - python3
+      - python3-venv
+      - python3-pip
+      - build-essential
+    state: present
+    update_cache: true
+
+- name: Install Node.js and npm (for the web UI build)
+  ansible.builtin.apt:
+    name:
+      - nodejs
+      - npm
+    state: present
+  when: caldera_build_ui | bool
+
+- name: Create the CALDERA service account
+  ansible.builtin.user:
+    name: "{{ caldera_user }}"
+    system: true
+    home: "{{ caldera_install_dir }}"
+    create_home: false
+    shell: /usr/sbin/nologin
+
+- name: Clone CALDERA (with its plugins)
+  ansible.builtin.git:
+    repo: https://github.com/mitre/caldera.git
+    dest: "{{ caldera_install_dir }}"
+    version: "{{ caldera_version }}"
+    recursive: true
+    depth: 1
+    force: true
+  become: true
+
+- name: Own the install tree
+  ansible.builtin.file:
+    path: "{{ caldera_install_dir }}"
+    owner: "{{ caldera_user }}"
+    group: "{{ caldera_user }}"
+    recurse: true
+
+- name: Create a Python virtualenv and install requirements
+  ansible.builtin.pip:
+    requirements: "{{ caldera_install_dir }}/requirements.txt"
+    virtualenv: "{{ caldera_install_dir }}/venv"
+    virtualenv_command: python3 -m venv
+  become: true
+  become_user: "{{ caldera_user }}"
+
+- name: Check for the magma web UI plugin
+  ansible.builtin.stat:
+    path: "{{ caldera_install_dir }}/plugins/magma/package.json"
+  register: caldera_magma
+
+- name: Build the web UI
+  ansible.builtin.shell:
+    cmd: npm install && npm run build
+    chdir: "{{ caldera_install_dir }}/plugins/magma"
+  become: true
+  become_user: "{{ caldera_user }}"
+  when: caldera_build_ui | bool and caldera_magma.stat.exists
+  changed_when: true
+
+- name: Install the systemd service
+  ansible.builtin.template:
+    src: caldera.service.j2
+    dest: /etc/systemd/system/caldera.service
+    mode: "0644"
+  notify: restart caldera
+
+- name: Enable and start CALDERA
+  ansible.builtin.systemd:
+    name: caldera
+    enabled: true
+    state: started
+    daemon_reload: true

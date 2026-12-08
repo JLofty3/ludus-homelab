@@ -26,8 +26,12 @@ exactly the same labs.
 | **Basic Active Directory** | A DC, Windows workstation(s), Kali on its own VLAN | Domain name, DC / workstation / member server **versions**, 1-4 workstations, add a member server, drop Kali, install Office | ~18 GB / ~13 GB |
 | **GOAD** (Game of Active Directory) | The official Ludus GOAD blueprint: 3 domains across 2 forests, 5 Windows servers, Kali | Drop Kali, RAM profile (Windows versions stay on the tested Server 2022 build) | ~46 GB / ~26 GB |
 | **Linux networking** | Web, app, database and jump servers across DMZ, internal and management VLANs, with the Ludus router as the firewall | **Distro and version**, 1-3 web and app servers, drop DB or jump box, segmented or open firewall, RAM per server | ~10 GB |
+| **Detection lab** | A domain, Windows endpoint(s) and a MITRE CALDERA server, for purple-teaming: generate ATT&CK-mapped activity and hunt it in your SIEM | **Emulation engine** (Atomic Red Team, CALDERA, or both), domain name, DC / endpoint **versions**, 1-3 endpoints | ~20 GB (both) / ~16 GB (atomic only) |
 
-Every lab can also get any mix of the **security tooling add-ons** below.
+Every lab can also get any mix of the **security tooling add-ons** below. The
+detection lab in particular is meant to be paired with a SIEM add-on (Wazuh or
+Elastic) so there's somewhere to collect and hunt the activity it generates — see
+[Adversary emulation](#adversary-emulation-the-detection-lab).
 
 RAM figures include the small router VM Ludus adds to every lab. Labs you aren't
 using can be powered off from *Manage my labs* and they stop using RAM.
@@ -409,6 +413,76 @@ appear. To remove it later: `pveum user token remove root@pam labbuilder`,
 then delete the `PROXMOX_TOKEN_*` lines from `/etc/ludus-lab/env` and restart
 the service. Password resets are also only ever applied to VMs that Ludus
 reports as part of one of your labs.
+
+## Adversary emulation (the detection lab)
+
+The **Detection lab** blueprint is for purple-teaming: it builds a small domain
+and a Windows endpoint, and installs an established, ATT&CK-mapped emulation
+framework so you can generate realistic attacker activity and then hunt it in
+your SIEM. You pick the engine when you build:
+
+- **Atomic Red Team** installs on the Windows endpoint(s). It's Red Canary's
+  library of small, documented tests, each mapped to an ATT&CK technique and run
+  with `Invoke-AtomicTest <technique id>`; every test documents its own cleanup.
+- **MITRE CALDERA** runs as a server on the tools VLAN (web UI + API on port
+  `8888`). It chains abilities into automated operations, including adversary
+  profiles modelled on real groups. You drive it from CALDERA's own interface.
+- **Both** gives you the endpoint tests and the CALDERA server together.
+
+The technique and APT content comes from those frameworks' own libraries — this
+project installs and wires them up, it doesn't ship its own attack content. Pair
+the lab with a **SIEM add-on** (Wazuh or Elastic; Elastic brings Sysmon with it)
+so the activity lands somewhere, then hunt it by the matching ATT&CK technique
+id. That's the whole loop: run a technique, go find it, tune your detection.
+
+Keep it safe and repeatable: everything stays on the range's private VLANs (the
+blueprint only opens traffic between the endpoints and the tools VLAN), only ever
+run it against machines inside the range, and snapshot a VM before a run so you
+can revert it afterwards. The frameworks are built for exactly this.
+
+## Building labs from Claude Desktop (MCP)
+
+As well as the GUI, the node runs a small **MCP server** (`ludus-lab-mcp`, port
+`8444`) so you can build and manage labs by chatting with Claude in Claude
+Desktop — it calls tools instead of you clicking. It reuses the builder's own
+logic and the same certificate, runs as the same unprivileged user, and every
+call must carry a bearer token. It's a node service only: it never deploys a lab
+on its own — Claude plans a lab and you confirm before anything is built.
+
+It's reached over your LAN through `mcp-remote`. Add this to Claude Desktop's
+`claude_desktop_config.json` (Settings → Developer → Edit Config), then restart
+the app:
+
+```json
+{
+  "mcpServers": {
+    "ludus-lab-builder": {
+      "command": "npx",
+      "args": [
+        "-y", "mcp-remote",
+        "https://<node-ip>:8444/mcp",
+        "--header", "Authorization: Bearer <token>"
+      ],
+      "env": { "NODE_EXTRA_CA_CERTS": "/absolute/path/to/lab-builder-ca.crt" }
+    }
+  }
+}
+```
+
+- The **token** is printed once at the end of `setup.sh`, and lives in
+  `/etc/ludus-lab/env` as `LAB_MCP_TOKEN` (root-readable). Keep it private — it
+  can build and destroy labs.
+- **`NODE_EXTRA_CA_CERTS`** points Node at the node's CA certificate so the TLS
+  connection is trusted. Download it from `https://<node-ip>:8443/ca.crt` (the
+  same one the **Connect** page offers) and give its full path here.
+- It's meant for your LAN, like the GUI. Don't forward `8444` to the internet.
+
+Once connected, Claude has tools to `list_labs`, check `node_status`, `plan_lab`
+(validate a choice and show the plan — RAM, templates, time, warnings),
+`build_lab`, follow a build with `list_ranges` / `range_status`, and
+`destroy_lab`. Ask for something — *"spin up a detection lab with two endpoints
+and both engines"* — and Claude will plan it, show you the plan, and build it on
+your OK.
 
 ## Updating
 

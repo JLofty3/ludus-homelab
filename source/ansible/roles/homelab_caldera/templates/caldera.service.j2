@@ -1,0 +1,19 @@
+[Unit]
+Description=MITRE CALDERA adversary-emulation server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{ caldera_user }}
+Group={{ caldera_user }}
+WorkingDirectory={{ caldera_install_dir }}
+# --insecure uses the default lab configuration (conf/default.yml). Keep this
+# server on the range's private network only.
+ExecStart={{ caldera_install_dir }}/venv/bin/python server.py --insecure
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,39 @@
+---
+# Install Red Canary's Atomic Red Team framework from its official installer.
+# This fetches and installs the framework and its atomics library; it does not
+# run any test. Tests are launched later, on demand, inside the isolated range.
+# Project: https://github.com/redcanaryco/invoke-atomicredteam (MIT licence).
+
+- name: Check whether the framework is already installed
+  ansible.windows.win_stat:
+    path: '{{ atomic_install_path }}\invoke-atomicredteam\Invoke-AtomicRedTeam.psd1'
+  register: atomic_present
+
+- name: Install Atomic Red Team from the official installer
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'Stop'
+      [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+      $installer = 'https://raw.githubusercontent.com/redcanaryco/invoke-atomicredteam/master/install-atomicredteam.ps1'
+      IEX (Invoke-WebRequest -Uri $installer -UseBasicParsing).Content
+      Install-AtomicRedTeam -InstallPath '{{ atomic_install_path }}' -Force {{ '-getAtomics' if atomic_get_atomics else '' }}
+  when: not atomic_present.stat.exists
+  register: atomic_install
+  retries: 2
+  delay: 10
+  until: atomic_install is succeeded
+
+- name: Import the framework in every PowerShell session
+  ansible.windows.win_copy:
+    dest: 'C:\Windows\System32\WindowsPowerShell\v1.0\profile.ps1'
+    content: |
+      # Detection-lab: make Invoke-AtomicTest available (Atomic Red Team).
+      Import-Module '{{ atomic_install_path }}\invoke-atomicredteam\Invoke-AtomicRedTeam.psd1' -Force -ErrorAction SilentlyContinue
+      $PSDefaultParameterValues['Invoke-AtomicTest:PathToAtomicsFolder'] = '{{ atomic_install_path }}\atomics'
+  when: atomic_import_in_profile | bool
+
+- name: Note where the framework lives
+  ansible.windows.win_powershell:
+    script: |
+      Write-Output "Atomic Red Team installed at {{ atomic_install_path }}. Run tests on demand with Invoke-AtomicTest."
+  changed_when: false

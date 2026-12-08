@@ -118,9 +118,11 @@ command -v ludus >/dev/null || die "Ludus isn't installed yet - do README step 2
 systemctl is-active --quiet ludus || die "The Ludus service isn't running. Check: systemctl status ludus"
 for f in lab lab-update fix-kali lib/labcore.py web/server.py web/static/index.html web/static/app.js source/source.yml source/blueprints/ad-basic/range-config.yml source/blueprints/linux-net/range-config.yml source/blueprints/sandbox/range-config.yml \
          source/blueprints/service-minecraft/range-config.yml source/blueprints/service-jellyfin/range-config.yml source/blueprints/service-samba/range-config.yml \
+         source/blueprints/detection-lab/range-config.yml web/mcp_server.py \
          source/ansible/roles/homelab_sysmon/tasks/main.yml source/ansible/roles/homelab_dfir_tools/tasks/main.yml \
          source/ansible/roles/homelab_wazuh_agent_linux/tasks/main.yml \
-         source/ansible/roles/homelab_minecraft/tasks/main.yml source/ansible/roles/homelab_jellyfin/tasks/main.yml source/ansible/roles/homelab_samba/tasks/main.yml; do
+         source/ansible/roles/homelab_minecraft/tasks/main.yml source/ansible/roles/homelab_jellyfin/tasks/main.yml source/ansible/roles/homelab_samba/tasks/main.yml \
+         source/ansible/roles/homelab_atomic/tasks/main.yml source/ansible/roles/homelab_caldera/tasks/main.yml; do
   [[ -e "$HERE/$f" ]] || die "Missing $f next to setup.sh - unpack the whole ludus-homelab folder and run it from there."
 done
 # Every blueprint dir needs a blueprint.yml manifest - Ludus silently skips a
@@ -319,6 +321,11 @@ else
   fi
 fi
 
+# Bearer token for the MCP server. Reuse the existing one so Claude Desktop
+# connectors already set up keep working after a re-run; mint one otherwise.
+MCP_TOKEN="$(sed -n "s/^LAB_MCP_TOKEN=//p" "$WEB_ETC/env" 2>/dev/null | tr -d "'\"" || true)"
+[[ -n "$MCP_TOKEN" ]] || MCP_TOKEN="$(openssl rand -hex 32)"
+
 ( umask 027
   {
     printf "LUDUS_API_KEY='%s'\n" "$API_KEY"
@@ -327,6 +334,7 @@ fi
     printf "LAB_UPDATE_DIR='%s'\n" "$LAB_UPDATE_DIR"
     printf "LAB_UPDATE_GIT='%s'\n" "$LAB_UPDATE_GIT"
     printf "LAB_UPDATE_REPO='%s'\n" "$LAB_UPDATE_REPO"
+    printf "LAB_MCP_TOKEN='%s'\n" "$MCP_TOKEN"
     if [[ -n "$TOKEN_SECRET" ]]; then
       printf "PROXMOX_TOKEN_ID='%s'\n" "$TOKEN_ID"
       printf "PROXMOX_TOKEN_SECRET='%s'\n" "$TOKEN_SECRET"
@@ -435,6 +443,80 @@ if systemctl is-active --quiet ludus-lab-web; then
   ok "Web GUI running at https://$NODE_IP:$WEB_PORT"
 else
   warn "The web GUI didn't start. See: journalctl -u ludus-lab-web -n 30"
+fi
+
+# --------------------------------------------------------------------------
+# MCP server: lets Claude (in Claude Desktop, over your LAN) build and manage
+# labs by calling tools instead of clicking the GUI. It reuses the builder's own
+# logic and the same TLS cert, runs as the same unprivileged user, and every
+# call must carry the bearer token minted above. This is a node service only -
+# it never deploys a lab on its own; you still confirm each build. Its Python
+# deps live in their own venv so the stdlib web server stays dependency-free.
+MCP_PORT=8444
+MCP_UNIT=/etc/systemd/system/ludus-lab-mcp.service
+MCP_VENV="$APP_DIR/mcpvenv"
+MCP_OK=0
+say "Setting up the MCP server (drive the builder from Claude Desktop)"
+if python3 -m venv "$MCP_VENV" >/dev/null 2>&1 \
+   && "$MCP_VENV/bin/pip" install --quiet --upgrade pip >/dev/null 2>&1 \
+   && "$MCP_VENV/bin/pip" install --quiet "mcp>=2,<3" uvicorn pyyaml >/dev/null 2>&1; then
+  MCP_OK=1
+  chmod -R a+rX "$MCP_VENV"
+  ok "MCP server dependencies installed"
+else
+  warn "Couldn't install the MCP server's Python packages (it needs internet to reach PyPI). The GUI is unaffected; re-run setup.sh to retry."
+fi
+
+if [[ "$MCP_OK" == 1 ]]; then
+  cat > "$MCP_UNIT" <<UNIT
+[Unit]
+Description=Lab builder MCP server for Ludus
+After=network-online.target ludus.service ludus-lab-web.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=$WEB_USER
+Group=$WEB_USER
+EnvironmentFile=$WEB_ETC/env
+Environment=HOME=$WEB_HOME
+Environment=LAB_STATE_DIR=$WEB_HOME/configs
+Environment=LAB_WEB_TMP=$WEB_HOME/tmp
+Environment=LAB_MCP_PORT=$MCP_PORT
+Environment=LAB_MCP_ALLOWED_HOSTS=$NODE_IP:$MCP_PORT,$(hostname):$MCP_PORT,localhost:$MCP_PORT,127.0.0.1:$MCP_PORT
+Environment=LAB_WEB_CERT=$WEB_ETC/tls/cert.pem
+Environment=LAB_WEB_KEY=$WEB_ETC/tls/key.pem
+ExecStart=$MCP_VENV/bin/python -I -u $APP_DIR/web/mcp_server.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=$WEB_HOME
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  systemctl daemon-reload || true
+  systemctl enable --quiet ludus-lab-mcp || true
+  systemctl restart ludus-lab-mcp || true
+  sleep 2
+  if systemctl is-active --quiet ludus-lab-mcp; then
+    ok "MCP server running at https://$NODE_IP:$MCP_PORT/mcp"
+    say "   Add it in Claude Desktop (claude_desktop_config.json) over your LAN:"
+    say "     \"ludus-lab-builder\": { \"command\": \"npx\", \"args\": [\"-y\", \"mcp-remote\","
+    say "       \"https://$NODE_IP:$MCP_PORT/mcp\", \"--header\", \"Authorization: Bearer $MCP_TOKEN\"],"
+    say "       \"env\": { \"NODE_EXTRA_CA_CERTS\": \"<path to your lab-builder-ca.crt>\" } }"
+    say "   Keep that token private - it can build and destroy labs. Full steps are in the README."
+  else
+    warn "The MCP server didn't start. See: journalctl -u ludus-lab-mcp -n 30"
+  fi
 fi
 
 # Let plain `ludus` commands in a root shell find the API key too.

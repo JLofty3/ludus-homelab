@@ -1,0 +1,15 @@
+---
+# Git ref of MITRE CALDERA to install. Pin a release tag (e.g. "5.1.0") for a
+# reproducible build; "master" tracks the latest and may change under you.
+caldera_version: master
+
+# Where it's installed and the service account it runs as.
+caldera_install_dir: /opt/caldera
+caldera_user: caldera
+
+# Build the web UI (magma). Needs Node.js/npm and a few minutes; turn off for a
+# headless, API-only server.
+caldera_build_ui: true
+
+# Port the CALDERA server listens on (its web UI + REST API).
+caldera_port: 8888

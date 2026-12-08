@@ -1,0 +1,15 @@
+manifest_version: 1
+id: detection-lab
+name: "Detection lab"
+description: >-
+  A detection / purple-team range: a domain, Windows endpoints and a MITRE
+  CALDERA server, with Atomic Red Team and/or CALDERA for generating
+  ATT&CK-mapped telemetry. Pair it with a SIEM add-on to collect and hunt it.
+version: 1.0.0
+tags:
+  - detection
+  - purple-team
+  - attack
+  - homelab
+min_ludus_version: "2.0.0"
+config: range-config.yml

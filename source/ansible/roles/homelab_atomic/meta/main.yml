@@ -1,0 +1,14 @@
+galaxy_info:
+  role_name: homelab_atomic
+  author: homelab
+  description: >-
+    Installs Red Canary's Atomic Red Team (the Invoke-AtomicTest framework) on a
+    Windows endpoint, so a detection lab has a documented, ATT&CK-mapped way to
+    generate test telemetry for the SIEM to catch. Installs the framework only.
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Windows
+      versions:
+        - all
+dependencies: []
