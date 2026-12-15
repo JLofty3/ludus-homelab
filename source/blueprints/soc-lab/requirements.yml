@@ -1,0 +1,10 @@
+---
+# Roles this blueprint needs that aren't local to the source. The SOC lab names
+# badsectorlabs.ludus_elastic_container in a VM's roles list (the same Elastic
+# role the Elastic add-on uses); declaring it here is what Ludus looks for, so it
+# isn't flagged as undeclared / skipped at deploy. setup.sh also installs it
+# globally, so this is idempotent.
+roles:
+  - name: badsectorlabs.ludus_elastic_container
+
+collections: []
