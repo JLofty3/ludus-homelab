@@ -1,0 +1,17 @@
+---
+# Where IIS serves the staged agents from.
+iis_agents_dir: 'C:\inetpub\wwwroot\agents'
+
+# The SOC server's addresses, so the instructions page shows ready-to-run enrol
+# commands. The detection/SOC blueprint fills these in via Ludus range templating;
+# leave empty and the page just says "see the lab page".
+iis_velociraptor_server: ""
+iis_elastic_server: ""
+
+# Agent installers to stage. Pin versions for a repeatable build; bump them when
+# you want newer agents. Downloads are best-effort - a version that has moved on
+# won't fail the build, you just refresh the file or bump the version.
+iis_velociraptor_version: "0.72.4"
+iis_velociraptor_url: "https://github.com/Velocidex/velociraptor/releases/download/v{{ iis_velociraptor_version }}/velociraptor-v{{ iis_velociraptor_version }}-windows-amd64.exe"
+iis_elastic_version: "8.15.3"
+iis_elastic_url: "https://artifacts.elastic.co/downloads/beats/elastic-agent/elastic-agent-{{ iis_elastic_version }}-windows-x86_64.zip"

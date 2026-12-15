@@ -18,7 +18,7 @@ import tempfile
 
 import yaml
 
-VERSION = "1.11.0"
+VERSION = "1.12.0"
 LUDUS = os.environ.get("LUDUS_BIN", "ludus")
 KEY_FILES = [p for p in (os.environ.get("LAB_KEY_FILE"), "/root/.config/ludus-lab/env", "/etc/ludus-lab/env") if p]
 DEFAULT_ROUTER_TEMPLATE = "debian-13-x64-server-template"
@@ -845,6 +845,85 @@ def apply_detection_lab(cfg, o):
     machines.sort(key=rank)
 
 
+# --------------------------------------------------------------------------
+# SOC / blue-team lab. A Velociraptor + Elastic server (reusing the same Ludus
+# roles the add-ons use), a Windows IIS box that stages the agent installers, and
+# clean endpoints - no agents pushed, so deployment is the exercise.
+# --------------------------------------------------------------------------
+SOC_ENGINES = [
+    ("elastic", "Elastic", "Elasticsearch + Kibana + Fleet"),
+    ("velociraptor", "Velociraptor", "DFIR / endpoint-visibility server"),
+    ("both", "Both", "Elastic and Velociraptor on the SOC server"),
+]
+_SOC_ELASTIC_ROLE = "badsectorlabs.ludus_elastic_container"
+_SOC_VELO_ROLE = "ludus_velociraptor_server"
+
+
+def _soc_parts(cfg):
+    machines = vms(cfg)
+    soc = next((v for v in machines if str(v.get("hostname", "")).lower() == "soc"), None)
+    iis = next((v for v in machines if str(v.get("hostname", "")).lower() == "iis"), None)
+    workstations = [v for v in machines if hostname_matches(v, "WS")]
+    return machines, soc, iis, workstations
+
+
+def schema_soc(cfg):
+    machines, soc, iis, workstations = _soc_parts(cfg)
+    if not soc or not workstations:
+        return []
+    return [
+        {"key": "engine", "type": "select", "label": "SOC server", "default": "both",
+         "choices": SOC_ENGINES, "group": "Servers",
+         "help": "Which servers run on the SOC box. Agents aren't pushed to the "
+                 "endpoints - you deploy them yourself from the IIS box."},
+        {"key": "workstations", "type": "int", "label": "Windows endpoints", "min": 1, "max": 3,
+         "default": len(workstations), "group": "Endpoints",
+         "help": "Clean boxes to deploy agents onto. About 4 GB each."},
+        {"key": "ws_template", "type": "template", "catalog": "windows_client",
+         "label": "Endpoint version", "default": workstations[0]["template"], "group": "Endpoints"},
+    ]
+
+
+def apply_soc(cfg, o):
+    machines, soc, iis, workstations = _soc_parts(cfg)
+    if not soc or not workstations:
+        return
+    engine = o["engine"]
+    want_elastic = engine in ("elastic", "both")
+    want_velo = engine in ("velociraptor", "both")
+    roles = []
+    if want_elastic:
+        roles.append(_SOC_ELASTIC_ROLE)
+    if want_velo:
+        roles.append(_SOC_VELO_ROLE)
+    soc["roles"] = roles
+    # Trim the IIS instructions page to the engines actually running.
+    if iis:
+        rv = iis.setdefault("role_vars", {})
+        if not want_velo:
+            rv["iis_velociraptor_server"] = ""
+        if not want_elastic:
+            rv["iis_elastic_server"] = ""
+
+    base = workstations[0]
+    base["template"] = o["ws_template"]
+    for vm in workstations:
+        machines.remove(vm)
+    new_ws = []
+    for i in range(1, o["workstations"] + 1):
+        ws = copy.deepcopy(base)
+        ws["vm_name"] = "{{ range_id }}-ws%02d" % i
+        ws["hostname"] = "WS%02d" % i
+        ws["ip_last_octet"] = free_octet(cfg, base["vlan"], 30 + i - 1)
+        ws.pop("roles", None)   # clean on purpose - deploying the agents is the drill
+        machines.append(ws)
+        new_ws.append(ws)
+
+    def rank(v):
+        return 0 if v is soc else 1 if v is iis else 2
+    machines.sort(key=rank)
+
+
 def _net_parts(cfg):
     machines = vms(cfg)
     return machines, {name: [v for v in machines if hostname_matches(v, name)] for name in ("web", "app", "db", "jump")}
@@ -1132,6 +1211,13 @@ KNOWN_LABS = [
              "Red Team on the endpoints or drive CALDERA from its server on the tools VLAN (port 8888), then "
              "hunt the activity in your SIEM by ATT&CK technique id. Everything stays on the range's private VLANs.",
      "schema": schema_detection_lab, "apply": apply_detection_lab},
+    {"suffix": "/soc-lab", "title": "SOC lab", "range_id": "soc",
+     "blurb": "A blue-team range: a Velociraptor + Elastic SOC server, a Windows IIS box staging the agent "
+              "installers, and clean endpoints to deploy onto. Pick the engine when you build.",
+     "note": "The servers come up with no agents pushed - that's deliberate. Browse to http://<iis-ip>/agents/ "
+             "for the installers and an instructions page, and enrol them onto the clean endpoints yourself. "
+             "Kibana is on 5601, the Velociraptor GUI on 8889.",
+     "schema": schema_soc, "apply": apply_soc},
     {"suffix": "/goad", "title": "GOAD - Game of Active Directory", "range_id": "goad",
      "blurb": "A deliberately vulnerable multi-domain AD lab: 5 Windows servers and Kali. "
               "Windows versions stay on the tested Server 2022 build.",
@@ -1272,6 +1358,8 @@ TOOL_ACCESS = [
      lambda rv: (rv.get("velociraptor_admin_user", "admin"), rv.get("velociraptor_admin_password", "pleasechangeme"))),
     ("homelab_dfir_tools", "DFIR workstation", "rdp://{ip}",
      lambda rv: ("localuser", "password")),
+    ("homelab_iis_agents", "Staged agents (IIS)", "http://{ip}/agents/",
+     lambda rv: ("", "(no login)")),
     ("ludus_ghosts_server", "GHOSTS UI", "http://{ip}:8080",
      lambda rv: ("", "(no login)")),
     ("ludus_ghosts_server", "GHOSTS Grafana", "http://{ip}:3000",
@@ -1556,6 +1644,8 @@ def build_time_estimate(cfg, states):
             vm_min += 18   # clone CALDERA, build the venv and the web UI
         if "homelab_atomic" in names:
             vm_min += 5    # install the framework + atomics on the endpoint
+        if "homelab_iis_agents" in names:
+            vm_min += 5    # install IIS + download and stage the agent installers
         # Chocolatey app installs are the slow extra, ~1 min each, capped.
         win = vm.get("windows") or {}
         if isinstance(win, dict):

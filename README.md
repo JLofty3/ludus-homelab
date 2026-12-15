@@ -27,6 +27,7 @@ exactly the same labs.
 | **GOAD** (Game of Active Directory) | The official Ludus GOAD blueprint: 3 domains across 2 forests, 5 Windows servers, Kali | Drop Kali, RAM profile (Windows versions stay on the tested Server 2022 build) | ~46 GB / ~26 GB |
 | **Linux networking** | Web, app, database and jump servers across DMZ, internal and management VLANs, with the Ludus router as the firewall | **Distro and version**, 1-3 web and app servers, drop DB or jump box, segmented or open firewall, RAM per server | ~10 GB |
 | **Detection lab** | A domain, Windows endpoint(s) and a MITRE CALDERA server, for purple-teaming: generate ATT&CK-mapped activity and hunt it in your SIEM | **Emulation engine** (Atomic Red Team, CALDERA, or both), domain name, DC / endpoint **versions**, 1-3 endpoints | ~20 GB (both) / ~16 GB (atomic only) |
+| **SOC lab** | A Velociraptor + Elastic SOC server, a Windows IIS box staging the agent installers, and clean endpoints — the servers come up with no agents pushed, so you practise deployment yourself | **Engine** (Elastic, Velociraptor, or both), 1-3 endpoints, endpoint **version** | ~20 GB / ~24 GB (2 endpoints) |
 
 Every lab can also get any mix of the **security tooling add-ons** below. The
 detection lab in particular is meant to be paired with a SIEM add-on (Wazuh or

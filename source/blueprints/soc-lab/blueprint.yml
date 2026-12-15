@@ -1,0 +1,15 @@
+manifest_version: 1
+id: soc-lab
+name: "SOC lab"
+description: >-
+  A blue-team / IR practice range: a Linux SOC server (Velociraptor + Elastic),
+  a Windows IIS box staging the agent installers, and clean Windows endpoints.
+  The servers deploy without agents, so you practise agent deployment yourself.
+version: 1.0.0
+tags:
+  - detection
+  - blue-team
+  - dfir
+  - homelab
+min_ludus_version: "2.0.0"
+config: range-config.yml

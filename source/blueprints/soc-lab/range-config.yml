@@ -1,0 +1,64 @@
+# yaml-language-server: $schema=https://docs.ludus.cloud/schemas/range-config.json
+#
+# SOC / blue-team lab
+#   VLAN 10  soc    - Linux server running Velociraptor + Elastic (no agents pushed)
+#            iis    - Windows Server with IIS, staging the agent installers
+#            WS01+  - clean Windows endpoints to deploy agents onto
+#
+# The servers come up WITHOUT pushing agents to the endpoints, and the IIS box
+# hosts the agent installers at http://<iis>/agents/ - so you practise deploying
+# and enrolling the agents yourself. The web GUI / `lab` launcher pick the engine
+# (Velociraptor, Elastic, or both), the number of endpoints and the versions.
+
+ludus:
+  - vm_name: "{{ range_id }}-soc"
+    hostname: soc
+    template: debian-12-x64-server-template
+    vlan: 10
+    ip_last_octet: 10
+    ram_gb: 12
+    cpus: 4
+    linux:
+      packages:
+        - python3-pexpect
+    testing:
+      snapshot: false
+      block_internet: false
+    ansible_groups:
+      - security_tools
+    roles:
+      - badsectorlabs.ludus_elastic_container
+      - ludus_velociraptor_server
+    role_vars:
+      ludus_elastic_password: elasticpassword
+      velociraptor_admin_user: admin
+      velociraptor_admin_password: password
+
+  - vm_name: "{{ range_id }}-iis"
+    hostname: iis
+    template: win2022-server-x64-template
+    vlan: 10
+    ip_last_octet: 20
+    ram_gb: 4
+    cpus: 2
+    testing:
+      snapshot: false
+      block_internet: false
+    roles:
+      - homelab.homelab_iis_agents
+    role_vars:
+      iis_velociraptor_server: "10.{{ range_second_octet }}.10.10"
+      iis_elastic_server: "10.{{ range_second_octet }}.10.10"
+
+  - vm_name: "{{ range_id }}-ws01"
+    hostname: WS01
+    template: win11-22h2-x64-enterprise-template
+    vlan: 10
+    ip_last_octet: 30
+    ram_gb: 4
+    cpus: 2
+    windows:
+      install_additional_tools: true
+
+defaults:
+  timezone: Europe/London

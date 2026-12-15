@@ -1,0 +1,43 @@
+---
+# Install IIS and stage the monitoring agents in its web root. Staging the
+# installers is best-effort: a version that has moved on logs a note on the page
+# rather than failing the build. This role stages installers only; you deploy and
+# enrol them (that's the practice).
+
+- name: Install IIS
+  ansible.windows.win_feature:
+    name: Web-Server
+    include_management_tools: true
+    state: present
+
+- name: Create the staged-agents folder
+  ansible.windows.win_file:
+    path: "{{ iis_agents_dir }}"
+    state: directory
+
+- name: Stage the Velociraptor agent
+  ansible.windows.win_get_url:
+    url: "{{ iis_velociraptor_url }}"
+    dest: "{{ iis_agents_dir }}\\velociraptor-agent.exe"
+  ignore_errors: true
+  register: stage_velo
+
+- name: Stage the Elastic Agent
+  ansible.windows.win_get_url:
+    url: "{{ iis_elastic_url }}"
+    dest: "{{ iis_agents_dir }}\\elastic-agent.zip"
+  ignore_errors: true
+  register: stage_elastic
+
+- name: Write the agent deployment instructions page
+  ansible.windows.win_template:
+    src: index.html.j2
+    dest: "{{ iis_agents_dir }}\\index.html"
+
+- name: Make index.html a default document so /agents/ opens cleanly
+  ansible.windows.win_shell: |
+    Import-Module WebAdministration
+    Add-WebConfigurationProperty -pspath 'MACHINE/WEBROOT/APPHOST' `
+      -filter "system.webServer/defaultDocument/files" -name "." `
+      -value @{value='index.html'} -ErrorAction SilentlyContinue
+  changed_when: false

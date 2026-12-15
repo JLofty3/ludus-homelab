@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lab monitoring agents</title>
+<style>
+  body { font-family: system-ui, -apple-system, Segoe UI, sans-serif; max-width: 760px; margin: 40px auto; padding: 0 16px; line-height: 1.55; color: #1b2127; }
+  h1 { font-size: 1.4rem; } h2 { font-size: 1.1rem; margin-top: 28px; }
+  code, pre { background: #f1f4f7; border-radius: 6px; font-family: ui-monospace, Consolas, monospace; }
+  pre { padding: 12px; overflow: auto; }
+  a.btn { display: inline-block; background: #e6a200; color: #1b1300; padding: 8px 14px; border-radius: 8px; text-decoration: none; font-weight: 600; margin: 6px 0; }
+  .muted { color: #5a6775; font-size: 0.9rem; }
+  em { color: #8a4b00; }
+</style>
+</head>
+<body>
+<h1>Monitoring agents</h1>
+<p>Grab an installer, deploy it to an endpoint, and enrol it against the SOC server.
+This is a staging point for practising deployment - nothing here enrols itself.</p>
+
+<h2>Velociraptor</h2>
+{% if stage_velo is defined and not stage_velo.failed %}
+<p><a class="btn" href="velociraptor-agent.exe" download>Download velociraptor-agent.exe</a></p>
+{% else %}
+<p><em>Installer not staged (the download didn't succeed). Fetch the Windows release
+from the Velociraptor releases page and drop it in this folder.</em></p>
+{% endif %}
+<p class="muted">Server GUI: <code>https://{{ iis_velociraptor_server or 'see the lab page' }}:8889</code>.
+Build a client from the config that server generates, then run the client on the endpoint.</p>
+
+<h2>Elastic Agent</h2>
+{% if stage_elastic is defined and not stage_elastic.failed %}
+<p><a class="btn" href="elastic-agent.zip" download>Download elastic-agent.zip</a></p>
+{% else %}
+<p><em>Installer not staged (the download didn't succeed). Fetch the Windows zip
+from elastic.co and drop it in this folder.</em></p>
+{% endif %}
+<p class="muted">Fleet server: <code>https://{{ iis_elastic_server or '&lt;elastic-ip&gt;' }}:8220</code>, Kibana on <code>5601</code>. Unzip, then from an elevated prompt:</p>
+<pre>.\elastic-agent.exe install --url=https://{{ iis_elastic_server or '&lt;elastic-ip&gt;' }}:8220 --enrollment-token=&lt;token from Fleet&gt;</pre>
+
+<p class="muted">Served from IIS on this box. Keep this lab on its private network.</p>
+</body>
+</html>
