@@ -279,6 +279,66 @@ def register_tools(mcp):
         return {"operation": op.get("name"), "state": op.get("state"), "steps": steps}
 
     @mcp.tool()
+    def operation_report(range_id: str, operation_id: str) -> dict:
+        """The ground-truth ANSWER KEY for a CALDERA operation: an ATT&CK-mapped
+        timeline of exactly what ran, when, and on which host, plus the distinct
+        tactics and techniques and the (decoded) commands. Use it to grade a blind
+        hunt - ideally only after the user has done their own investigation. Pairs
+        with run_random_emulation for blind IR drills."""
+        return _guard(web.operation_report, _clean_id(range_id), str(operation_id))
+
+    @mcp.tool()
+    def run_random_emulation(range_id: str, name: str = "") -> dict:
+        """Start a CALDERA operation with a RANDOM adversary profile on this lab -
+        a 'blind' incident for IR practice: the user investigates without knowing
+        what it is. Ideal to call from a scheduled task so a fresh unknown attack
+        is waiting. Returns the operation id; the chosen profile is included for
+        your records as 'hidden_adversary' - don't reveal it to the trainee until
+        they've investigated (grade them with operation_report). Runs real
+        emulation in the isolated range."""
+        import random
+        url = _caldera_url(range_id)
+        advs = _guard(web.caldera_request, url, "GET", "/api/v2/adversaries") or []
+        advs = [a for a in advs if a.get("adversary_id")]
+        if not advs:
+            raise ToolError("No adversary profiles on this CALDERA. Enable the emu plugin or "
+                            "add profiles first.")
+        pick = random.choice(advs)
+        op = _guard(web.caldera_request, url, "POST", "/api/v2/operations",
+                    {"name": name or ("blind-" + str(pick.get("adversary_id"))[:8]),
+                     "adversary": {"adversary_id": pick["adversary_id"]},
+                     "auto_close": False, "state": "running"})
+        return {"started": True, "operation": op.get("name"), "id": op.get("id"),
+                "hidden_adversary": pick.get("name"),
+                "note": "Blind drill: keep 'hidden_adversary' to yourself until the trainee has "
+                        "investigated, then reveal it with operation_report."}
+
+    # ---- Snapshots: reset the range cleanly around an emulation --------------
+    @mcp.tool()
+    def list_snapshots(range_id: str) -> list:
+        """The snapshots that exist for a lab (name, description, time, whether
+        they include RAM). Snapshot before an emulation and revert after to reset
+        the range to a clean state."""
+        return _guard(web.snapshots_payload, _clean_id(range_id)).get("snapshots", [])
+
+    @mcp.tool()
+    def snapshot_range(range_id: str, name: str = "pre-attack", description: str = "") -> dict:
+        """Snapshot every VM in a lab (with RAM) so you can roll back after an
+        emulation. Take one before starting an operation; revert_range restores it.
+        Runs on the node and can take a minute or two."""
+        return _guard(web.lab_action, _clean_id(range_id),
+                      {"action": "snapshot_create", "name": name,
+                       "description": description or "Before emulation (lab builder)"})
+
+    @mcp.tool()
+    def revert_range(range_id: str, name: str = "pre-attack") -> dict:
+        """Revert a lab to a snapshot, resetting it to the clean pre-emulation
+        state. Destructive to any changes since the snapshot - confirm with the
+        user. Use a name from list_snapshots (default 'pre-attack')."""
+        return _guard(web.lab_action, _clean_id(range_id),
+                      {"action": "snapshot_revert", "name": name})
+
+    @mcp.tool()
     def emulation_info() -> dict:
         """How adversary emulation works in a detection lab: which engines the
         lab can install (Atomic Red Team and/or MITRE CALDERA), and how to drive

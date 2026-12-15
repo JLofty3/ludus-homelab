@@ -27,7 +27,7 @@ homelab_dfir_github_tools:
     exclude: 'live|response|arm|aarch'
   - name: Chainsaw
     repo: WithSecureLabs/chainsaw
-    patterns: ['all_platforms\+rules\.zip$', 'all_platforms.*rules.*\.zip$', 'windows.*\.zip$']
+    patterns: ['all_platforms\+rules\+examples\.zip$', 'all_platforms.*rules.*\.zip$', 'windows.*\.zip$']
     exclude: '^$'
   - name: CyberChef
     repo: gchq/CyberChef

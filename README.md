@@ -155,13 +155,16 @@ and says why.
 the Velociraptor add-on above, or the SOC lab — the deploy also imports the
 [Velociraptor Artifact Exchange](https://docs.velociraptor.app/exchange/), the
 community's shared library of hunt and collection artifacts (persistence sweeps,
-LOLBAS, browser and registry forensics, and much more). They land in the
-server's own library, so they're ready to pick from the GUI's *Hunt* and
-*Collect* screens — a much richer kit for responding to what CALDERA throws at
-your endpoints than the built-ins alone. This runs the server's own
-`Server.Import.ArtifactExchange` artifact, needs internet at deploy, and is
-best-effort: if it can't reach the exchange, the server still comes up with its
-built-in artifacts. These are community-contributed and used at your own risk,
+LOLBAS, browser and registry forensics, and much more), plus — where the server
+version has them — the **curated Sigma** rules (compiled to VQL) and the
+**DetectRaptor** detection pack, which turn Velociraptor into a detection engine,
+not just a collection tool. They land in the server's own library, so they're
+ready to pick from the GUI's *Hunt* and *Collect* screens — a much richer kit for
+responding to what CALDERA throws at your endpoints than the built-ins alone. This
+runs the server's own `Server.Import.ArtifactExchange`, `Server.Import.CuratedSigma`
+and `Server.Import.DetectRaptor` artifacts, needs internet at deploy, and is
+best-effort: if it can't reach them, the server still comes up with its built-in
+artifacts. These are community-contributed and used at your own risk,
 which is exactly what a throwaway isolated range is for. To skip the import,
 set the role variable `velociraptor_import_exchange: false`.
 
@@ -480,6 +483,20 @@ against the endpoints, and tells you what to hunt. It reports progress as it goe
 `operation_detail` and `red_status`). The GUI's **Red** page shows each detection
 lab's CALDERA server, whether it's reachable, and the running/recent operations.
 
+**Named APTs, answer keys and blind drills.** CALDERA comes with MITRE's **emu**
+plugin enabled, so you can run real adversary profiles by name — *"emulate APT29"*
+— not just generic technique chains. After (or during) an operation, ask for its
+**answer key**: `operation_report` returns the ground-truth ATT&CK timeline of
+exactly what ran, when, and on which host, so you can grade your hunt against what
+truly happened — and the Red page has a *Reveal answer key* button on each
+operation for the same thing. For the hardest practice, have Claude run a **blind
+drill**: `run_random_emulation` starts a random profile without telling you which,
+so you walk into an unknown incident. Pair it with a scheduled task (*"every
+weekday at 8am, start a random emulation on range X and don't tell me what it
+is"*) to sit down to a fresh case each morning. Snapshot the range first
+(`snapshot_range`, or the Red page's **Snapshot** button) and **Revert** when
+you're done to reset it clean.
+
 For this to actually execute, the detection lab (and the CALDERA add-on) deploy a
 CALDERA agent onto each Windows endpoint and **relax Windows Defender** on those
 boxes — otherwise Defender quarantines the agent and blocks the techniques, and
@@ -569,7 +586,9 @@ Once connected, Claude has tools to `list_labs`, check `node_status`, `plan_lab`
 `build_lab`, follow a build with `list_ranges` / `range_status`, and
 `destroy_lab`. Ask for something — *"spin up a detection lab with two endpoints
 and both engines"* — and Claude will plan it, show you the plan, and build it on
-your OK.
+your OK. On the red side it can also list and run adversary profiles, drill a
+single tactic, start a blind random emulation, reveal an operation's answer key,
+and snapshot or revert a range — see *Adversary emulation* above.
 
 ## Updating
 

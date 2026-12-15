@@ -559,6 +559,68 @@ def red_overview():
     return out
 
 
+def _caldera_for(range_id):
+    """Resolve a lab's CALDERA base URL, or raise ApiError."""
+    check_lab_id(range_id)
+    d = lab_detail(range_id)
+    cal = next((t for t in d.get("tools", []) if "CALDERA" in t.get("label", "")), None)
+    if not cal:
+        raise ApiError(404, "No CALDERA server in this lab. Build one with the CALDERA engine or add-on.")
+    return cal["url"]
+
+
+def _decode_cmd(cmd):
+    """CALDERA stores a link's command base64-encoded; decode and trim it."""
+    if not cmd:
+        return ""
+    import base64
+    try:
+        s = base64.b64decode(cmd).decode("utf-8", "replace")
+    except Exception:
+        s = str(cmd)
+    s = s.strip()
+    return (s[:300] + "…") if len(s) > 300 else s
+
+
+def operation_report(range_id, operation_id):
+    """The 'answer key' for a CALDERA operation: an ATT&CK-mapped timeline of
+    exactly what ran, when, and on which host, plus the distinct tactics and
+    techniques. Lets you grade a blind hunt against ground truth. Shared by the
+    Red page and the MCP operation_report tool."""
+    url = _caldera_for(range_id)
+    op = caldera_request(url, "GET", "/api/v2/operations/" + str(operation_id))
+    links = op.get("chain") or op.get("links") or []
+    timeline = []
+    for link in links:
+        ab = link.get("ability") or {}
+        ts = link.get("finish") or link.get("collect") or link.get("decide") or ""
+        timeline.append({
+            "time": ts,
+            "host": link.get("host") or link.get("paw") or "",
+            "tactic": ab.get("tactic") or "",
+            "technique_id": ab.get("technique_id") or "",
+            "technique": ab.get("technique_name") or "",
+            "ability": ab.get("name") or link.get("ability_id") or "",
+            "status": link.get("status"),
+            "command": _decode_cmd(link.get("command")),
+        })
+    timeline.sort(key=lambda e: e["time"] or "")
+    techniques, seen = [], set()
+    for e in timeline:
+        tid = e["technique_id"]
+        if tid and tid not in seen:
+            seen.add(tid)
+            techniques.append({"technique_id": tid, "technique": e["technique"], "tactic": e["tactic"]})
+    return {
+        "operation": op.get("name"), "state": op.get("state"), "id": str(operation_id),
+        "steps": len(timeline),
+        "hosts": sorted({e["host"] for e in timeline if e["host"]}),
+        "tactics": sorted({e["tactic"] for e in timeline if e["tactic"]}),
+        "techniques": techniques,
+        "timeline": timeline[:200],
+    }
+
+
 def mcp_info(is_admin=False):
     """Connector details for the 'build from Claude Desktop' panel: whether the
     MCP server is set up and reachable, its port and path, and the CA to trust.
@@ -1231,6 +1293,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         ("GET", r"/api/cert", "cert", True),
         ("GET", r"/api/mcp", "mcp", True),
         ("GET", r"/api/red", "red", True),
+        ("GET", r"/api/red/report", "red_report", True),
         ("POST", r"/api/update", "update", True),
         ("POST", r"/api/refresh", "refresh", True),
         ("POST", r"/api/reset", "reset", True),
@@ -1384,6 +1447,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def api_red(self, user):
         self._json(200, red_overview())
+
+    def api_red_report(self, user):
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        rid = (q.get("range") or [""])[0]
+        op = (q.get("op") or [""])[0]
+        if not rid or not op:
+            raise ApiError(400, "Need a range and an operation id.")
+        self._json(200, operation_report(rid, op))
 
     def api_update(self, user):
         if not self._is_admin():

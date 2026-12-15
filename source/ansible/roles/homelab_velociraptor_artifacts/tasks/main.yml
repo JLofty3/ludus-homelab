@@ -32,7 +32,7 @@
       failed_when: false
       when: velo_cfg.stat.exists
 
-    # Try each candidate import artifact; the first one this server version
+    # Try each candidate exchange artifact; the first one this server version
     # knows about wins. The import writes new definitions into the datastore,
     # so we run it as the service user to keep ownership correct.
     - name: Import the artifact exchange (community artifacts)
@@ -41,7 +41,7 @@
         log=/tmp/velociraptor_exchange_import.log
         : > "$log"
         imported=""
-        for art in {{ velociraptor_import_artifacts | join(' ') }}; do
+        for art in {{ velociraptor_exchange_artifacts | join(' ') }}; do
           echo "== trying $art ==" >> "$log"
           if timeout {{ velociraptor_import_timeout }} sudo -u {{ velociraptor_service_user }} \
                {{ velociraptor_bin }} --config {{ velociraptor_server_config }} \
@@ -63,6 +63,35 @@
       failed_when: false
       when: velo_cfg.stat.exists
 
+    # Detection bundles (Sigma, DetectRaptor) imported on top of the exchange.
+    # Each runs independently - one that this server version doesn't have is
+    # logged and skipped, never fatal.
+    - name: Import extra detection content (Sigma, DetectRaptor)
+      ansible.builtin.shell: |
+        set -o pipefail
+        log=/tmp/velociraptor_detection_import.log
+        : > "$log"
+        ok=""
+        for art in {{ velociraptor_detection_artifacts | join(' ') }}; do
+          echo "== $art ==" >> "$log"
+          if timeout {{ velociraptor_import_timeout }} sudo -u {{ velociraptor_service_user }} \
+               {{ velociraptor_bin }} --config {{ velociraptor_server_config }} \
+               artifacts collect "$art" >> "$log" 2>&1; then
+            echo "$art OK" ; ok="$ok $art"
+          else
+            echo "$art skipped (not on this server version)"
+          fi
+        done
+        echo "VELO_DETECTION_IMPORTED:$ok"
+      args:
+        executable: /bin/bash
+      register: velociraptor_detection_import
+      changed_when: "'OK' in velociraptor_detection_import.stdout"
+      failed_when: false
+      when:
+        - velo_cfg.stat.exists
+        - velociraptor_import_detections | bool
+
     - name: Restart Velociraptor so the GUI reloads the imported library
       ansible.builtin.service:
         name: "{{ velociraptor_service_name }}"
@@ -72,7 +101,7 @@
         - velo_cfg.stat.exists
         - velociraptor_restart_after_import | bool
 
-    - name: Report the artifact-exchange import result
+    - name: Report the import result
       ansible.builtin.debug:
-        msg: "{{ velociraptor_exchange_import.stdout_lines | default(['(import did not run)']) }}"
+        msg: "{{ (velociraptor_exchange_import.stdout_lines | default([])) + (velociraptor_detection_import.stdout_lines | default([])) }}"
       when: velo_cfg.stat.exists

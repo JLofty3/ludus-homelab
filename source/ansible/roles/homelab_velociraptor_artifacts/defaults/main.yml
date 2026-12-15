@@ -15,12 +15,22 @@ velociraptor_server_config: "{{ velociraptor_install_path }}/server.config.yaml"
 velociraptor_service_user: velociraptor
 velociraptor_service_name: velociraptor_server
 
-# Server import artifacts to try, in order - the first one this server version
+# The community artifact bundle: the first import artifact this server version
 # knows wins. v0.72 ships Server.Import.ArtifactExchange; newer builds fold it
 # into Server.Import.Extras, so both are listed for version resilience.
-velociraptor_import_artifacts:
+velociraptor_exchange_artifacts:
   - Server.Import.ArtifactExchange
   - Server.Import.Extras
+
+# Extra detection content imported on top of the exchange, each independently
+# and best-effort (a server version that lacks one simply skips it). These turn
+# Velociraptor into a detection engine, not just a collection tool:
+#   CuratedSigma  - the Sigma project's rules compiled to VQL (the Hayabusa set)
+#   DetectRaptor  - curated, ready-to-run detection artifacts
+velociraptor_import_detections: true
+velociraptor_detection_artifacts:
+  - Server.Import.CuratedSigma
+  - Server.Import.DetectRaptor
 
 # Seconds to allow for the download + import before giving up.
 velociraptor_import_timeout: 600

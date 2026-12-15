@@ -1194,7 +1194,7 @@
     const list = h("div", {});
     shell("red", h("div", { class: "detail" },
       h("div", { class: "field" }, h("h1", {}, icon("spark"), " Red — adversary emulation"),
-        h("p", { class: "muted", text: "Drive emulations by asking Claude in Claude Desktop (it uses the MCP tools), or from CALDERA's own UI — then work the blue side. This page shows where things stand." })),
+        h("p", { class: "muted", text: "Drive emulations by asking Claude in Claude Desktop (it uses the MCP tools), or from CALDERA's own UI — then work the blue side. Snapshot a range before a drill and revert after; reveal an operation's answer key once you've finished hunting to grade yourself." })),
       list));
 
     const draw = async () => {
@@ -1211,19 +1211,79 @@
           " No running detection lab has a CALDERA server. Build a detection lab with the CALDERA engine (or “both”) to use the red side.")));
       } else {
         d.servers.forEach((s) => {
-          const ops = s.operations;
-          const opsView = (ops && ops.length)
-            ? scrollTable(h("thead", {}, h("tr", {}, ["Operation", "State"].map((t) => h("th", { text: t })))),
-                h("tbody", {}, ops.map((o) => h("tr", {}, h("td", { text: o.name || "(unnamed)" }),
-                  h("td", {}, h("span", { class: "state", text: o.state || "" }))))))
-            : h("p", { class: "help", text: ops ? "No operations yet. Ask Claude to start one, or launch one in CALDERA."
+          const ops = s.operations || [];
+
+          // The "answer key" for one operation: ground-truth ATT&CK timeline.
+          const answerKey = (r) => {
+            const kids = [h("p", { class: "muted", text:
+              `${r.steps} step(s) · ${(r.hosts || []).length} host(s) · tactics: ${(r.tactics || []).join(", ") || "—"}` })];
+            if ((r.techniques || []).length) {
+              kids.push(h("div", { class: "tech-chips" }, r.techniques.map((t) =>
+                h("span", { class: "tech-chip", title: t.tactic || "" },
+                  h("code", { text: t.technique_id || "" }), " " + (t.technique || "")))));
+            }
+            kids.push(h("p", { class: "help", text:
+              "Ground truth — grade your hunt against this. Pivot your SIEM / Velociraptor on each technique and host around the listed times." }));
+            kids.push(scrollTable(
+              h("thead", {}, h("tr", {}, ["Time", "Host", "Tactic", "Technique", "Ability", "Command"].map((t) => h("th", { text: t })))),
+              h("tbody", {}, (r.timeline || []).map((e) => h("tr", {},
+                h("td", { text: (e.time || "").replace("T", " ").slice(0, 19) }),
+                h("td", { text: e.host || "" }),
+                h("td", { text: e.tactic || "" }),
+                h("td", {}, e.technique_id ? h("code", { text: e.technique_id }) : null, " " + (e.technique || "")),
+                h("td", { text: e.ability || "" }),
+                h("td", {}, h("code", { class: "cmd", text: e.command || "" })))))));
+            return h("div", { class: "answer-key" }, ...kids);
+          };
+
+          const opCard = (o) => {
+            const details = h("div", {});
+            let shown = false;
+            const btn = h("button", { class: "btn btn-quiet btn-sm", type: "button" }, icon("eye"), " Reveal answer key");
+            btn.addEventListener("click", async () => {
+              if (shown) { details.replaceChildren(); shown = false; btn.replaceChildren(icon("eye"), document.createTextNode(" Reveal answer key")); return; }
+              btn.disabled = true;
+              try {
+                const r = await api("GET", `/api/red/report?range=${encodeURIComponent(s.range)}&op=${encodeURIComponent(o.id)}`);
+                details.replaceChildren(answerKey(r)); shown = true;
+                btn.replaceChildren(icon("eye"), document.createTextNode(" Hide answer key"));
+              } catch (e) { details.replaceChildren(h("p", { class: "notice bad", text: e.message })); }
+              finally { btn.disabled = false; }
+            });
+            return h("div", { class: "op-card" },
+              h("div", { class: "op-head" }, h("span", { class: "op-name", text: o.name || "(unnamed)" }),
+                h("span", { class: "state", text: o.state || "" }), o.id ? btn : null), details);
+          };
+
+          const opsView = ops.length
+            ? h("div", { class: "op-list" }, ops.map(opCard))
+            : h("p", { class: "help", text: s.operations ? "No operations yet. Ask Claude to start one, or launch one in CALDERA."
                 : (s.reachable ? "Set LAB_CALDERA_KEY to list operations." : "Can't reach CALDERA from the node yet.") });
+
+          const snap = h("button", { class: "btn btn-quiet btn-sm", type: "button" }, icon("stack"), " Snapshot");
+          snap.addEventListener("click", async () => {
+            snap.disabled = true;
+            try { const r = await api("POST", `/api/labs/${encodeURIComponent(s.range)}/action`,
+              { action: "snapshot_create", name: "pre-attack", description: "Before emulation" }); toast(r.message || "Snapshot taken."); }
+            catch (e) { toast(e.message, "bad"); } finally { snap.disabled = false; }
+          });
+          const revert = h("button", { class: "btn btn-quiet btn-sm", type: "button" }, icon("refresh"), " Revert");
+          revert.addEventListener("click", async () => {
+            if (!window.confirm("Revert this lab to the 'pre-attack' snapshot? Anything since then is lost.")) return;
+            revert.disabled = true;
+            try { const r = await api("POST", `/api/labs/${encodeURIComponent(s.range)}/action`,
+              { action: "snapshot_revert", name: "pre-attack" }); toast(r.message || "Reverted."); }
+            catch (e) { toast(e.message, "bad"); } finally { revert.disabled = false; }
+          });
+
           panels.push(h("div", { class: "panel" },
             h("div", { class: "detail-head" }, h("h3", { text: s.name }),
               h("span", { class: "state " + (s.reachable ? "state-ready" : "state-missing"),
                 text: s.reachable ? "CALDERA reachable" : "unreachable" })),
             h("p", { class: "muted" }, "Range ", h("code", { text: s.range }), " · ", (s.state || ""), " · ",
               h("a", { href: s.url, target: "_blank", rel: "noopener", text: "open CALDERA" })),
+            h("div", { class: "toolbar snap-bar" }, snap, revert,
+              h("span", { class: "help", text: "Snapshot before a drill, revert after to reset the range." })),
             opsView));
         });
       }

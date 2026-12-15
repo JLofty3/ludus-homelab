@@ -11,6 +11,12 @@ caldera_user: caldera
 # headless, API-only server.
 caldera_build_ui: true
 
+# Enable the emu plugin (MITRE CTID Adversary Emulation Library) so real
+# named-APT profiles - APT29, FIN6, menuPass, and so on - are available to run,
+# instead of only CALDERA's capability-themed built-ins. Turn off for a lighter,
+# stockpile-only server.
+caldera_enable_emu: true
+
 # Port the CALDERA server listens on (its web UI + REST API).
 caldera_port: 8888
 

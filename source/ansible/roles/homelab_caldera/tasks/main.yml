@@ -12,6 +12,7 @@
       - python3-pip
       - build-essential
       - golang-go          # lets CALDERA compile the Sandcat agent on download
+      - zlib1g             # emu plugin's encrypted-payload helper (pyminizip) needs it
     state: present
     update_cache: true
 
@@ -55,6 +56,59 @@
     virtualenv_command: python3 -m venv
   become: true
   become_user: "{{ caldera_user }}"
+
+# --- Emu plugin: MITRE CTID Adversary Emulation Library (named-APT profiles) --
+# CALDERA's recursive clone already vendors the emu plugin; we install its
+# Python deps and enable it so real adversary profiles (APT29, FIN6, menuPass,
+# ...) appear in the Adversary tab and over the REST API. On first start CALDERA
+# downloads the emulation library into the plugin automatically. All best-effort
+# so a hiccup never fails the CALDERA build.
+- name: Check whether the emu plugin is vendored
+  ansible.builtin.stat:
+    path: "{{ caldera_install_dir }}/plugins/emu/hook.py"
+  register: caldera_emu
+  when: caldera_enable_emu | bool
+
+- name: Clone the emu plugin if the recursive checkout didn't include it
+  ansible.builtin.git:
+    repo: https://github.com/mitre/emu.git
+    dest: "{{ caldera_install_dir }}/plugins/emu"
+    version: master
+    depth: 1
+    force: true
+  become: true
+  failed_when: false
+  when:
+    - caldera_enable_emu | bool
+    - not caldera_emu.stat.exists
+
+- name: Own the emu plugin
+  ansible.builtin.file:
+    path: "{{ caldera_install_dir }}/plugins/emu"
+    owner: "{{ caldera_user }}"
+    group: "{{ caldera_user }}"
+    recurse: true
+  failed_when: false
+  when: caldera_enable_emu | bool
+
+- name: Install the emu plugin's Python requirements
+  ansible.builtin.pip:
+    requirements: "{{ caldera_install_dir }}/plugins/emu/requirements.txt"
+    virtualenv: "{{ caldera_install_dir }}/venv"
+  become: true
+  become_user: "{{ caldera_user }}"
+  failed_when: false
+  when: caldera_enable_emu | bool
+
+- name: Enable the emu plugin in CALDERA's config
+  ansible.builtin.lineinfile:
+    path: "{{ caldera_install_dir }}/conf/default.yml"
+    insertafter: '^plugins:'
+    line: '  - emu'
+    regexp: '^\s*-\s*emu\s*$'
+  failed_when: false
+  when: caldera_enable_emu | bool
+  notify: restart caldera
 
 - name: Check for the magma web UI plugin
   ansible.builtin.stat:
