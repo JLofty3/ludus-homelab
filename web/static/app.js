@@ -301,6 +301,7 @@
       h("nav", { class: "nav", "aria-label": "Sections" },
         link("#/build", "Build a lab", "build", "build"), link("#/labs", "Your labs", "labs", "grid"),
         link("#/templates", "Templates", "templates", "stack"), link("#/connect", "Connect", "connect", "connect"),
+        state.admin ? link("#/red", "Red", "red", "spark") : null,
         state.admin ? link("#/people", "People", "people", "people") : null,
         link("#/updates", "Updates", "updates", "download")),
       h("div", { class: "host-meters" }, cpuMeter, memMeter, diskMeter, vmStat, upStat),
@@ -378,6 +379,7 @@
     if (section === "people") { viewAccounts(); return; }
     if (section === "labs") viewLabs(id ? decodeURIComponent(id) : null);
     else if (section === "templates") viewTemplates();
+    else if (section === "red") viewRed();
     else if (section === "connect") viewConnect();
     else if (section === "updates") viewUpdates();
     else viewBuild();
@@ -1185,6 +1187,50 @@
       const label = w.querySelector(".tbar-label");
       if (label) label.textContent = "Building " + pct + "% · " + fmtElapsed(elapsed);
     });
+  }
+
+  // ---------------------------------------------------------------- red
+  async function viewRed() {
+    const list = h("div", {});
+    shell("red", h("div", { class: "detail" },
+      h("div", { class: "field" }, h("h1", {}, icon("spark"), " Red — adversary emulation"),
+        h("p", { class: "muted", text: "Drive emulations by asking Claude in Claude Desktop (it uses the MCP tools), or from CALDERA's own UI — then work the blue side. This page shows where things stand." })),
+      list));
+
+    const draw = async () => {
+      let d;
+      try { d = await api("GET", "/api/red"); }
+      catch (e) { list.replaceChildren(h("div", { class: "notice bad", text: e.message })); return; }
+      const panels = [];
+      if (!d.key_set) {
+        panels.push(h("div", { class: "notice" }, icon("warning"),
+          " Set LAB_CALDERA_KEY on the node (it's in the detection lab's CALDERA deploy log) to list and drive operations from here."));
+      }
+      if (!d.servers || !d.servers.length) {
+        panels.push(h("div", { class: "panel" }, h("p", { class: "help" }, icon("warning"),
+          " No running detection lab has a CALDERA server. Build a detection lab with the CALDERA engine (or “both”) to use the red side.")));
+      } else {
+        d.servers.forEach((s) => {
+          const ops = s.operations;
+          const opsView = (ops && ops.length)
+            ? scrollTable(h("thead", {}, h("tr", {}, ["Operation", "State"].map((t) => h("th", { text: t })))),
+                h("tbody", {}, ops.map((o) => h("tr", {}, h("td", { text: o.name || "(unnamed)" }),
+                  h("td", {}, h("span", { class: "state", text: o.state || "" }))))))
+            : h("p", { class: "help", text: ops ? "No operations yet. Ask Claude to start one, or launch one in CALDERA."
+                : (s.reachable ? "Set LAB_CALDERA_KEY to list operations." : "Can't reach CALDERA from the node yet.") });
+          panels.push(h("div", { class: "panel" },
+            h("div", { class: "detail-head" }, h("h3", { text: s.name }),
+              h("span", { class: "state " + (s.reachable ? "state-ready" : "state-missing"),
+                text: s.reachable ? "CALDERA reachable" : "unreachable" })),
+            h("p", { class: "muted" }, "Range ", h("code", { text: s.range }), " · ", (s.state || ""), " · ",
+              h("a", { href: s.url, target: "_blank", rel: "noopener", text: "open CALDERA" })),
+            opsView));
+        });
+      }
+      list.replaceChildren(...panels);
+    };
+    await draw();
+    every(15000, () => { if (document.body.contains(list)) draw(); });
   }
 
   // ---------------------------------------------------------------- connect

@@ -177,6 +177,44 @@ def register_tools(mcp):
         return {"range_id": rid, "message": f"Teardown started for {rid}."}
 
     # ---- Adversary emulation: hand off to the installed frameworks ---------
+    # ---- Red side: drive a detection lab's CALDERA server --------------------
+    @mcp.tool()
+    def red_status() -> dict:
+        """Where the red side stands across your detection labs: each CALDERA
+        server, whether it's reachable from the node, and its current operations.
+        Check this before starting or stopping an emulation."""
+        return _guard(web.red_overview)
+
+    @mcp.tool()
+    def list_adversary_profiles(range_id: str) -> list:
+        """CALDERA's built-in adversary profiles (ordered ATT&CK technique chains,
+        some modelled on real groups) for a detection lab - pick one to run."""
+        url = _caldera_url(range_id)
+        data = _guard(web.caldera_request, url, "GET", "/api/v2/adversaries")
+        return [{"id": a.get("adversary_id"), "name": a.get("name"),
+                 "description": a.get("description")} for a in (data or [])]
+
+    @mcp.tool()
+    def start_operation(range_id: str, adversary_id: str, name: str = "") -> dict:
+        """Start a CALDERA operation: run an adversary profile autonomously against
+        the agents in a detection lab, so there's activity for the user to detect.
+        This runs real emulation in the isolated range - confirm with the user
+        first, then watch it with red_status."""
+        url = _caldera_url(range_id)
+        body = {"name": name or ("op-" + adversary_id[:8]),
+                "adversary": {"adversary_id": adversary_id},
+                "auto_close": False, "state": "running"}
+        op = _guard(web.caldera_request, url, "POST", "/api/v2/operations", body)
+        return {"started": True, "operation": op.get("name"), "id": op.get("id")}
+
+    @mcp.tool()
+    def stop_operation(range_id: str, operation_id: str) -> dict:
+        """Stop a running CALDERA operation in a detection lab."""
+        url = _caldera_url(range_id)
+        _guard(web.caldera_request, url, "PATCH", "/api/v2/operations/" + str(operation_id),
+               {"state": "finished"})
+        return {"stopped": True, "id": operation_id}
+
     @mcp.tool()
     def emulation_info() -> dict:
         """How adversary emulation works in a detection lab: which engines the
@@ -185,6 +223,20 @@ def register_tools(mcp):
         ATT&CK-mapped libraries - this server points at them, it doesn't ship
         its own attack content."""
         return EMULATION_INFO
+
+
+def _caldera_url(range_id):
+    """Resolve a detection lab's CALDERA base URL (and confirm a key is set)."""
+    rid = _clean_id(range_id)
+    detail = _guard(web.lab_detail, rid)
+    cal = next((t for t in detail.get("tools", []) if "CALDERA" in t.get("label", "")), None)
+    if not cal:
+        raise ToolError("No CALDERA server in lab %r. Build a detection lab with the CALDERA "
+                        "engine (or 'both') first." % rid)
+    if not web.CALDERA_KEY:
+        raise ToolError("No CALDERA key set on the node (LAB_CALDERA_KEY). It's printed in the "
+                        "detection lab's CALDERA deploy log.")
+    return cal["url"]
 
 
 def _clean_id(range_id):

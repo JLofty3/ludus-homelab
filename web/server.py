@@ -49,6 +49,7 @@ KEY = os.environ.get("LAB_WEB_KEY", "/etc/ludus-lab/tls/key.pem")
 CA = os.environ.get("LAB_WEB_CA", "/etc/ludus-lab/tls/ca.crt")
 MCP_PORT = int(os.environ.get("LAB_MCP_PORT", "8444"))
 MCP_TOKEN = os.environ.get("LAB_MCP_TOKEN", "")
+CALDERA_KEY = os.environ.get("LAB_CALDERA_KEY", "")   # api_key_red, from a detection lab's CALDERA deploy log
 PLAIN_HTTP = os.environ.get("LAB_WEB_PLAIN_HTTP") == "1"
 PROXMOX_URL = os.environ.get("PROXMOX_URL", "https://127.0.0.1:8006").rstrip("/")
 PROXMOX_NODE = os.environ.get("PROXMOX_NODE", "")
@@ -489,6 +490,71 @@ def cert_info():
     except (OSError, AttributeError, ValueError):
         pass
     return info
+
+
+def _reachable(ip, port, timeout=0.6):
+    try:
+        with socket.create_connection((ip, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def caldera_request(base_url, method, path, body=None, timeout=8):
+    """Call a detection lab's CALDERA REST API (self-signed TLS inside the range,
+    header auth). Returns parsed JSON or raises ApiError. Shared by the Red page
+    and the MCP red tools so there's one place that talks to CALDERA."""
+    import urllib.request
+    if not CALDERA_KEY:
+        raise ApiError(400, "No CALDERA key set. Put the api_key_red from the detection "
+                            "lab's CALDERA deploy log into LAB_CALDERA_KEY on the node.")
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(base_url.rstrip("/") + path, data=data, method=method,
+                                 headers={"KEY": CALDERA_KEY, "Content-Type": "application/json"})
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+            raw = resp.read()
+        return json.loads(raw) if raw else {}
+    except Exception as exc:
+        raise ApiError(502, f"Couldn't reach CALDERA: {exc}")
+
+
+def red_overview():
+    """The red side across the user's detection labs: each CALDERA server, whether
+    it's reachable from the node, and a snapshot of its operations when a key is
+    set. This is what the Red page shows so you can see where the MCP is up to."""
+    out = {"key_set": bool(CALDERA_KEY), "servers": []}
+    try:
+        labs = labs_payload().get("labs", [])
+    except ApiError:
+        return out
+    for lab in labs:
+        rid = lab.get("id")
+        if not rid:
+            continue
+        try:
+            d = lab_detail(rid)
+        except ApiError:
+            continue
+        cal = next((t for t in d.get("tools", []) if "CALDERA" in t.get("label", "")), None)
+        if not cal:
+            continue
+        ip = cal.get("ip", "")
+        entry = {"range": rid, "name": d.get("name") or rid, "state": d.get("state_label"),
+                 "ip": ip, "url": cal.get("url"), "reachable": _reachable(ip, 8888) if ip else False,
+                 "operations": None}
+        if entry["reachable"] and CALDERA_KEY:
+            try:
+                ops = caldera_request(cal["url"], "GET", "/api/v2/operations")
+                entry["operations"] = [{"name": o.get("name"), "state": o.get("state"), "id": o.get("id")}
+                                       for o in (ops or [])][:20]
+            except ApiError:
+                entry["operations"] = None
+        out["servers"].append(entry)
+    return out
 
 
 def mcp_info(is_admin=False):
@@ -1162,6 +1228,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         ("GET", r"/api/updates", "updates", True),
         ("GET", r"/api/cert", "cert", True),
         ("GET", r"/api/mcp", "mcp", True),
+        ("GET", r"/api/red", "red", True),
         ("POST", r"/api/update", "update", True),
         ("POST", r"/api/refresh", "refresh", True),
         ("POST", r"/api/reset", "reset", True),
@@ -1312,6 +1379,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def api_mcp(self, user):
         self._json(200, mcp_info(self._is_admin()))
+
+    def api_red(self, user):
+        self._json(200, red_overview())
 
     def api_update(self, user):
         if not self._is_admin():

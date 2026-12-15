@@ -451,6 +451,16 @@ blueprint only opens traffic between the endpoints and the tools VLAN), only eve
 run it against machines inside the range, and snapshot a VM before a run so you
 can revert it afterwards. The frameworks are built for exactly this.
 
+**Letting Claude run the red side.** If you want to focus on the blue/IR side,
+Claude (over the MCP connector) can operate CALDERA for you: ask it to list the
+adversary profiles and start an operation against a detection lab, and it runs
+autonomously while you hunt. The GUI's **Red** page shows each detection lab's
+CALDERA server, whether it's reachable, and the running/recent operations, so you
+can see where things are up to. One setup step: CALDERA prints its API key
+(`api_key_red`) in its deploy log — put that into `LAB_CALDERA_KEY` on the node
+(e.g. in `/etc/ludus-lab/env`) and restart `ludus-lab-web` and `ludus-lab-mcp`, so
+the page and the MCP can drive it. Everything still runs inside the isolated range.
+
 ## Building labs from Claude Desktop (MCP)
 
 As well as the GUI, the node runs a small **MCP server** (`ludus-lab-mcp`, port
