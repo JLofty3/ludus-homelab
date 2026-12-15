@@ -18,7 +18,7 @@ import tempfile
 
 import yaml
 
-VERSION = "1.14.1"
+VERSION = "1.15.0"
 LUDUS = os.environ.get("LUDUS_BIN", "ludus")
 KEY_FILES = [p for p in (os.environ.get("LAB_KEY_FILE"), "/root/.config/ludus-lab/env", "/etc/ludus-lab/env") if p]
 DEFAULT_ROUTER_TEMPLATE = "debian-13-x64-server-template"
@@ -1320,6 +1320,12 @@ ADDONS = [
     {"key": "arkime", "title": "Arkime (full packet capture)", "ram": 8,
      "detail": "A full-packet-capture sensor with its own OpenSearch, on a Debian VM. Captures on its own "
                "interface - mirror range traffic to it at the Proxmox level (see the README) to capture more."},
+    {"key": "caldera", "title": "CALDERA (adversary emulation)", "ram": 4,
+     "detail": "A MITRE CALDERA server on its own Debian VM for automated adversary emulation. Claude can "
+               "drive its operations through the MCP and the Red page shows them - on any lab, not just the detection lab."},
+    {"key": "atomic", "title": "Atomic Red Team (on endpoints)", "ram": 0, "requires_windows": True,
+     "detail": "Installs Red Canary's Atomic Red Team on every Windows endpoint, to run ATT&CK technique "
+               "tests (Invoke-AtomicTest) on the box for detection testing. No server VM."},
     {"key": "sysmon", "title": "Sysmon logging on Windows", "ram": 0,
      "detail": "Rich process, network and registry logging on every Windows endpoint, fed into "
                "whichever SIEM you add: Elastic collects it through its own agent, Wazuh reads the "
@@ -1460,6 +1466,22 @@ def apply_addons(cfg, keys, dfir_template=None):
         ports += ["8005"]   # Arkime viewer
         notes.append("Arkime captures on its own interface. To capture other machines' traffic, mirror "
                      "it to the arkime VM at the Proxmox level - see 'Full packet capture' in the README.")
+
+    if "caldera" in keys:
+        # A CALDERA server on its own VM. The Red page and the MCP discover it via
+        # its role (TOOL_ACCESS), so Claude can drive its operations on any lab.
+        server = tool_server("caldera", "debian-12-x64-server-template", vlan, 15, 4, 2,
+                             "homelab.homelab_caldera", {})
+        new_vms.append(server)
+        ports += ["8888"]   # CALDERA web UI + REST API
+        notes.append("CALDERA server added. Claude can drive its operations from the Red page / MCP - set "
+                     "LAB_CALDERA_KEY on the node from its deploy log to enable that.")
+
+    if "atomic" in keys:
+        # Atomic Red Team runs on the endpoints, so add it to each Windows box.
+        for vm in endpoints:
+            if os_family(vm.get("template")) == "windows":
+                add_role(vm, "homelab.homelab_atomic")
 
     if "sysmon" in keys:
         # Sysmon is only useful if a SIEM collects its events.
@@ -1640,6 +1662,7 @@ def build_time_estimate(cfg, states):
         if is_tool(vm):
             deploy_min += (25 if "ghosts" in names else
                            22 if "arkime" in names else
+                           18 if "caldera" in names else
                            18 if ("elastic" in names or "wazuh" in names) else
                            20 if "dfir_tools" in names else 10)
             continue

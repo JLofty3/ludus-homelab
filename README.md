@@ -440,6 +440,11 @@ your SIEM. You pick the engine when you build:
   profiles modelled on real groups. You drive it from CALDERA's own interface.
 - **Both** gives you the endpoint tests and the CALDERA server together.
 
+CALDERA and Atomic Red Team are also available as **add-ons**, so you can drop
+them onto any lab (not just the detection lab) for custom networks — CALDERA as
+its own server VM, Atomic Red Team onto the Windows endpoints. The Red page and
+Claude pick up any CALDERA server automatically, however it was deployed.
+
 The technique and APT content comes from those frameworks' own libraries — this
 project installs and wires them up, it doesn't ship its own attack content. Pair
 the lab with a **SIEM add-on** (Wazuh or Elastic; Elastic brings Sysmon with it)
