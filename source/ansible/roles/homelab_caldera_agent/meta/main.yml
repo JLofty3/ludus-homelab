@@ -1,0 +1,14 @@
+galaxy_info:
+  role_name: homelab_caldera_agent
+  author: homelab
+  description: >-
+    Deploys MITRE CALDERA's Sandcat agent onto a Windows endpoint and keeps it
+    running, so CALDERA operations have a target to run against. For isolated
+    emulation ranges only. Pair with homelab_defender_off so it isn't quarantined.
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Windows
+      versions:
+        - all
+dependencies: []

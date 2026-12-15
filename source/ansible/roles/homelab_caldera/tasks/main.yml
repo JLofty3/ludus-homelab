@@ -11,6 +11,7 @@
       - python3-venv
       - python3-pip
       - build-essential
+      - golang-go          # lets CALDERA compile the Sandcat agent on download
     state: present
     update_cache: true
 

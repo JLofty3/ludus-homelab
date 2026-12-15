@@ -216,6 +216,69 @@ def register_tools(mcp):
         return {"stopped": True, "id": operation_id}
 
     @mcp.tool()
+    def list_abilities(range_id: str, tactic: str = "", platform: str = "windows") -> list:
+        """List the ATT&CK techniques (CALDERA abilities) available on a detection
+        lab's CALDERA, optionally filtered by tactic (e.g. 'persistence',
+        'lateral-movement', 'credential-access', 'discovery') and platform. Use it
+        to see what you could drill for a given tactic before running it."""
+        url = _caldera_url(range_id)
+        data = _guard(web.caldera_request, url, "GET", "/api/v2/abilities")
+        want = (tactic or "").strip().lower().replace(" ", "-")
+        out = []
+        for a in (data or []):
+            tac = (a.get("tactic") or "").lower()
+            if want and tac != want:
+                continue
+            if platform and not _ability_supports(a, platform):
+                continue
+            out.append({"ability_id": a.get("ability_id"), "name": a.get("name"), "tactic": tac,
+                        "technique_id": a.get("technique_id"), "technique": a.get("technique_name")})
+        return out
+
+    @mcp.tool()
+    def run_tactic(range_id: str, tactic: str, name: str = "", limit: int = 25) -> dict:
+        """Build and run a CALDERA operation focused on one ATT&CK tactic: pick the
+        Windows abilities on this lab's CALDERA that match the tactic, assemble a
+        custom adversary from them, and start an operation against the range's
+        agents. Ideal for drilling a specific gap like 'persistence'. This runs
+        real emulation in the isolated range - confirm with the user, then follow
+        it with red_status / operation_detail."""
+        import uuid
+        url = _caldera_url(range_id)
+        data = _guard(web.caldera_request, url, "GET", "/api/v2/abilities")
+        want = (tactic or "").strip().lower().replace(" ", "-")
+        ids = [a.get("ability_id") for a in (data or [])
+               if (a.get("tactic") or "").lower() == want and _ability_supports(a, "windows")]
+        ids = [i for i in ids if i][:max(1, limit)]
+        if not ids:
+            raise ToolError("No %r abilities for Windows on this CALDERA. Use list_abilities to see "
+                            "what tactics it has." % tactic)
+        label = name or (tactic.replace("-", " ").title() + " drill")
+        adv_id = str(uuid.uuid4())
+        _guard(web.caldera_request, url, "POST", "/api/v2/adversaries",
+               {"adversary_id": adv_id, "name": label,
+                "description": "Built by the lab builder to drill the %s tactic." % tactic,
+                "atomic_ordering": ids})
+        op = _guard(web.caldera_request, url, "POST", "/api/v2/operations",
+                    {"name": label, "adversary": {"adversary_id": adv_id},
+                     "auto_close": False, "state": "running"})
+        return {"started": True, "tactic": tactic, "techniques": len(ids),
+                "operation": op.get("name"), "id": op.get("id")}
+
+    @mcp.tool()
+    def operation_detail(range_id: str, operation_id: str) -> dict:
+        """What a CALDERA operation has done: its state and the steps run so far
+        (ability, status, which agent, technique), so you can report what happened
+        and tell the user what to hunt for."""
+        url = _caldera_url(range_id)
+        op = _guard(web.caldera_request, url, "GET", "/api/v2/operations/" + str(operation_id))
+        links = op.get("chain") or op.get("links") or []
+        steps = [{"ability": (link.get("ability") or {}).get("name") or link.get("ability_id"),
+                  "technique": (link.get("ability") or {}).get("technique_id"),
+                  "status": link.get("status"), "agent": link.get("paw")} for link in links][:60]
+        return {"operation": op.get("name"), "state": op.get("state"), "steps": steps}
+
+    @mcp.tool()
     def emulation_info() -> dict:
         """How adversary emulation works in a detection lab: which engines the
         lab can install (Atomic Red Team and/or MITRE CALDERA), and how to drive
@@ -237,6 +300,16 @@ def _caldera_url(range_id):
         raise ToolError("No CALDERA key set on the node (LAB_CALDERA_KEY). It's printed in the "
                         "detection lab's CALDERA deploy log.")
     return cal["url"]
+
+
+def _ability_supports(ability, platform):
+    """Whether a CALDERA ability has an executor for the given platform."""
+    execs = ability.get("executors") or ability.get("platforms") or []
+    if not execs:
+        return True
+    if isinstance(execs, dict):
+        return platform in execs
+    return any((e.get("platform") if isinstance(e, dict) else e) == platform for e in execs)
 
 
 def _clean_id(range_id):

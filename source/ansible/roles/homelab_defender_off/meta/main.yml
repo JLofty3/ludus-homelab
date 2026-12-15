@@ -1,0 +1,15 @@
+galaxy_info:
+  role_name: homelab_defender_off
+  author: homelab
+  description: >-
+    Relaxes Windows Defender on an endpoint so adversary-emulation tooling (the
+    CALDERA agent, Atomic Red Team) can actually run and generate telemetry to
+    detect. For ISOLATED emulation ranges only - never for a machine on a real
+    network. Best-effort: Tamper Protection can block it (see the README).
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Windows
+      versions:
+        - all
+dependencies: []

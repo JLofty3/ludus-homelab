@@ -457,15 +457,27 @@ run it against machines inside the range, and snapshot a VM before a run so you
 can revert it afterwards. The frameworks are built for exactly this.
 
 **Letting Claude run the red side.** If you want to focus on the blue/IR side,
-Claude (over the MCP connector) can operate CALDERA for you: ask it to list the
-adversary profiles and start an operation against a detection lab, and it runs
-autonomously while you hunt. The GUI's **Red** page shows each detection lab's
-CALDERA server, whether it's reachable, and the running/recent operations, so you
-can see where things are up to. No setup needed: the CALDERA role pins its API
-key to CALDERA's standard lab default, and the builder uses it automatically — so
-once a CALDERA server is deployed, the Red page and Claude can drive it straight
-away. (If you ever change the key, set `LAB_CALDERA_KEY` on the node to match.)
-Everything still runs inside the isolated range.
+Claude (over the MCP connector) can operate CALDERA for you. It can list the
+adversary profiles on your server and start one, but it can also go tactic-first:
+ask *"I'm weak on persistence — drill that"* and it finds the persistence
+techniques your CALDERA has, builds a custom operation from just those, runs it
+against the endpoints, and tells you what to hunt. It reports progress as it goes
+(the tools behind this are `list_abilities`, `run_tactic`, `start_operation`,
+`operation_detail` and `red_status`). The GUI's **Red** page shows each detection
+lab's CALDERA server, whether it's reachable, and the running/recent operations.
+
+For this to actually execute, the detection lab (and the CALDERA add-on) deploy a
+CALDERA agent onto each Windows endpoint and **relax Windows Defender** on those
+boxes — otherwise Defender quarantines the agent and blocks the techniques, and
+there's nothing to detect. Your Sysmon and SIEM telemetry still flows, which is
+what you hunt on. Best-effort caveat: on a Windows template with **Tamper
+Protection** enabled, Defender can refuse those changes — if emulations aren't
+running, disable Tamper Protection on the endpoint (or build the template with it
+off) and re-deploy.
+
+No key setup is needed: the CALDERA role pins its API key to CALDERA's standard
+lab default and the builder uses it automatically. Everything runs inside the
+isolated range.
 
 ## Full packet capture (Arkime)
 

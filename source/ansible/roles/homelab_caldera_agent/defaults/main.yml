@@ -1,0 +1,8 @@
+---
+# The CALDERA server to call home to, e.g. http://10.2.20.10:8888. The detection
+# lab fills this in via Ludus range templating. Empty = do nothing.
+caldera_agent_server: ""
+
+# Which CALDERA group the agent joins, and where the binary lives.
+caldera_agent_group: "red"
+caldera_agent_path: 'C:\Users\Public\sandcat.exe'

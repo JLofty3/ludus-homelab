@@ -18,7 +18,7 @@ import tempfile
 
 import yaml
 
-VERSION = "1.15.1"
+VERSION = "1.16.0"
 LUDUS = os.environ.get("LUDUS_BIN", "ludus")
 KEY_FILES = [p for p in (os.environ.get("LAB_KEY_FILE"), "/root/.config/ludus-lab/env", "/etc/ludus-lab/env") if p]
 DEFAULT_ROUTER_TEMPLATE = "debian-13-x64-server-template"
@@ -830,9 +830,16 @@ def apply_detection_lab(cfg, o):
         ws["hostname"] = "WS%02d" % i
         ws["ip_last_octet"] = free_octet(cfg, base["vlan"], base["ip_last_octet"] + i - 1)
         ws.pop("roles", None)
+        # Relax Defender so the emulation tooling actually runs (isolated range).
+        add_role(ws, "homelab.homelab_defender_off")
         # Atomic Red Team runs on the endpoints; add its role when selected.
         if engine in ("atomic", "both"):
             add_role(ws, "homelab.homelab_atomic")
+        # CALDERA: deploy an agent so operations have a target, after the server.
+        if engine in ("caldera", "both"):
+            add_role(ws, "homelab.homelab_caldera_agent",
+                     ("{{ range_id }}-caldera", "homelab.homelab_caldera"),
+                     {"caldera_agent_server": "http://10.{{ range_second_octet }}.20.10:8888"})
         machines.append(ws)
         new_ws.append(ws)
 
@@ -1468,19 +1475,29 @@ def apply_addons(cfg, keys, dfir_template=None):
                      "it to the arkime VM at the Proxmox level - see 'Full packet capture' in the README.")
 
     if "caldera" in keys:
-        # A CALDERA server on its own VM. The Red page and the MCP discover it via
-        # its role (TOOL_ACCESS), so Claude can drive its operations on any lab.
+        # A CALDERA server on its own VM, plus an agent on each Windows endpoint
+        # (Defender tamed first) so operations have a target. The Red page and MCP
+        # discover the server via its role, so Claude can drive it on any lab.
         server = tool_server("caldera", "debian-12-x64-server-template", vlan, 15, 4, 2,
                              "homelab.homelab_caldera", {})
         new_vms.append(server)
         ports += ["8888"]   # CALDERA web UI + REST API
-        notes.append("CALDERA server added. Claude can drive its operations from the Red page / MCP "
-                     "automatically once it's deployed.")
-
-    if "atomic" in keys:
-        # Atomic Red Team runs on the endpoints, so add it to each Windows box.
+        agent_server = "http://10.{{ range_second_octet }}.%d.15:8888" % vlan
         for vm in endpoints:
             if os_family(vm.get("template")) == "windows":
+                add_role(vm, "homelab.homelab_defender_off")
+                add_role(vm, "homelab.homelab_caldera_agent",
+                         (server["vm_name"], "homelab.homelab_caldera"),
+                         {"caldera_agent_server": agent_server})
+        notes.append("CALDERA server added, with an agent deployed to each Windows endpoint. Claude can "
+                     "drive its operations from the Red page / MCP automatically once it's deployed.")
+
+    if "atomic" in keys:
+        # Atomic Red Team runs on the endpoints, so add it to each Windows box
+        # (and tame Defender so the tests actually run).
+        for vm in endpoints:
+            if os_family(vm.get("template")) == "windows":
+                add_role(vm, "homelab.homelab_defender_off")
                 add_role(vm, "homelab.homelab_atomic")
 
     if "sysmon" in keys:
@@ -1685,6 +1702,8 @@ def build_time_estimate(cfg, states):
             vm_min += 18   # clone CALDERA, build the venv and the web UI
         if "homelab_atomic" in names:
             vm_min += 5    # install the framework + atomics on the endpoint
+        if "homelab_caldera_agent" in names:
+            vm_min += 3    # download and start the CALDERA agent
         if "homelab_iis_agents" in names:
             vm_min += 5    # install IIS + download and stage the agent installers
         # Chocolatey app installs are the slow extra, ~1 min each, capped.

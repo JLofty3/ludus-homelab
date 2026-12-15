@@ -1,0 +1,45 @@
+---
+# Deploy the CALDERA Sandcat agent and keep it running. Best-effort: if the
+# server can't build the agent yet (e.g. Go missing), it logs rather than failing
+# the deploy. The CALDERA server compiles the agent on download, so it must be up
+# first (the detection lab orders this with a role dependency).
+
+- name: Download the Sandcat agent from the CALDERA server
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'Stop'
+      $server = '{{ caldera_agent_server }}'
+      if (-not $server) { Write-Output 'no CALDERA server set; skipping'; exit 0 }
+      [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+      $wc = New-Object System.Net.WebClient
+      $wc.Headers.add('platform', 'windows')
+      $wc.Headers.add('file', 'sandcat.go')
+      $wc.DownloadFile("$server/file/download", '{{ caldera_agent_path }}')
+  register: agent_dl
+  failed_when: false
+  changed_when: agent_dl.output is defined
+
+- name: Keep the agent running across reboots (scheduled task)
+  ansible.windows.win_scheduled_task:
+    name: CalderaAgent
+    description: Lab adversary-emulation agent (isolated range)
+    actions:
+      - path: '{{ caldera_agent_path }}'
+        arguments: '-server {{ caldera_agent_server }} -group {{ caldera_agent_group }}'
+    triggers:
+      - type: boot
+    username: SYSTEM
+    run_level: highest
+    state: present
+  when: caldera_agent_server | length > 0
+  failed_when: false
+
+- name: Start the agent now
+  ansible.windows.win_powershell:
+    script: >-
+      Start-Process -FilePath '{{ caldera_agent_path }}'
+      -ArgumentList '-server {{ caldera_agent_server }} -group {{ caldera_agent_group }}'
+      -WindowStyle Hidden
+  when: caldera_agent_server | length > 0
+  failed_when: false
+  changed_when: false

@@ -1,0 +1,6 @@
+---
+# Paths excluded from Defender so the emulation tooling isn't quarantined.
+defender_exclusions:
+  - 'C:\Users\Public'
+  - 'C:\AtomicRedTeam'
+  - 'C:\Windows\Temp'
