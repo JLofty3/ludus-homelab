@@ -1,0 +1,18 @@
+---
+# Arkime sensor: full packet capture + session indexing, backed by OpenSearch on
+# the same box. Versions are best-effort downloads - bump them if a URL has moved.
+arkime_version: "5.5.0"
+arkime_deb_url: "https://github.com/arkime/arkime/releases/download/v{{ arkime_version }}/arkime_{{ arkime_version }}-1.debian12_amd64.deb"
+
+# Install a local single-node OpenSearch for Arkime to index into.
+arkime_install_opensearch: true
+arkime_opensearch_url: "http://localhost:9200"
+arkime_opensearch_admin_password: "Arkime-OpenSearch-1"
+
+# Arkime viewer login (web UI on port 8005).
+arkime_admin_user: "admin"
+arkime_admin_password: "arkime"
+
+# Interface to capture on. Empty = the VM's primary interface. To capture other
+# VMs' traffic, mirror it to this sensor at the Proxmox level (see the README).
+arkime_capture_interface: ""

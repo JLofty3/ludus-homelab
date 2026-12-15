@@ -18,7 +18,7 @@ import tempfile
 
 import yaml
 
-VERSION = "1.13.1"
+VERSION = "1.14.0"
 LUDUS = os.environ.get("LUDUS_BIN", "ludus")
 KEY_FILES = [p for p in (os.environ.get("LAB_KEY_FILE"), "/root/.config/ludus-lab/env", "/etc/ludus-lab/env") if p]
 DEFAULT_ROUTER_TEMPLATE = "debian-13-x64-server-template"
@@ -1317,6 +1317,9 @@ ADDONS = [
      "detail": "Wazuh on an Ubuntu VM. Wazuh agent on every endpoint."},
     {"key": "velociraptor", "title": "Velociraptor", "ram": 4,
      "detail": "DFIR and endpoint visibility server. Client on every Windows, Debian and Ubuntu endpoint."},
+    {"key": "arkime", "title": "Arkime (full packet capture)", "ram": 8,
+     "detail": "A full-packet-capture sensor with its own OpenSearch, on a Debian VM. Captures on its own "
+               "interface - mirror range traffic to it at the Proxmox level (see the README) to capture more."},
     {"key": "sysmon", "title": "Sysmon logging on Windows", "ram": 0,
      "detail": "Rich process, network and registry logging on every Windows endpoint, fed into "
                "whichever SIEM you add: Elastic collects it through its own agent, Wazuh reads the "
@@ -1356,6 +1359,8 @@ TOOL_ACCESS = [
      lambda rv: ("admin", rv.get("wazuh_admin_password", "(random - see the deploy log)"))),
     ("ludus_velociraptor_server", "Velociraptor GUI", "https://{ip}:8889",
      lambda rv: (rv.get("velociraptor_admin_user", "admin"), rv.get("velociraptor_admin_password", "pleasechangeme"))),
+    ("homelab_arkime", "Arkime (packet capture)", "http://{ip}:8005",
+     lambda rv: (rv.get("arkime_admin_user", "admin"), rv.get("arkime_admin_password", "arkime"))),
     ("homelab_dfir_tools", "DFIR workstation", "rdp://{ip}",
      lambda rv: ("localuser", "password")),
     ("homelab_iis_agents", "Staged agents (IIS)", "http://{ip}/agents/",
@@ -1445,6 +1450,16 @@ def apply_addons(cfg, keys, dfir_template=None):
         if skipped:
             notes.append("Velociraptor's client role doesn't support Rocky Linux, so these get no client: "
                          + ", ".join(skipped))
+
+    if "arkime" in keys:
+        # A packet-capture sensor. No endpoint agent - it captures on its own
+        # interface, and you mirror traffic to it at the Proxmox level (README).
+        server = tool_server("arkime", "debian-12-x64-server-template", vlan, 14, 8, 4,
+                             "homelab.homelab_arkime", {})
+        new_vms.append(server)
+        ports += ["8005"]   # Arkime viewer
+        notes.append("Arkime captures on its own interface. To capture other machines' traffic, mirror "
+                     "it to the arkime VM at the Proxmox level - see 'Full packet capture' in the README.")
 
     if "sysmon" in keys:
         # Sysmon is only useful if a SIEM collects its events.
@@ -1624,6 +1639,7 @@ def build_time_estimate(cfg, states):
         names = " ".join(str(r) for r in role_names(vm))
         if is_tool(vm):
             deploy_min += (25 if "ghosts" in names else
+                           22 if "arkime" in names else
                            18 if ("elastic" in names or "wazuh" in names) else
                            20 if "dfir_tools" in names else 10)
             continue

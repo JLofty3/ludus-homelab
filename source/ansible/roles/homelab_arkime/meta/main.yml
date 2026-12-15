@@ -1,0 +1,14 @@
+galaxy_info:
+  role_name: homelab_arkime
+  author: homelab
+  description: >-
+    Installs an Arkime full-packet-capture sensor (with a local single-node
+    OpenSearch backend) on a Debian VM, so you can practise FPC. Captures on its
+    own interface; mirror range traffic to it at the Proxmox level to see more.
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Debian
+      versions:
+        - all
+dependencies: []

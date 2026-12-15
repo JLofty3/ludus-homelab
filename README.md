@@ -461,6 +461,36 @@ can see where things are up to. One setup step: CALDERA prints its API key
 (e.g. in `/etc/ludus-lab/env`) and restart `ludus-lab-web` and `ludus-lab-mcp`, so
 the page and the MCP can drive it. Everything still runs inside the isolated range.
 
+## Full packet capture (Arkime)
+
+The **Arkime** add-on (tick it on any lab) stands up a packet-capture sensor on
+its own Debian VM, with its own OpenSearch backend and the Arkime viewer on port
+`8005` — the lab's page links to it, login `admin` / `arkime`. Use it to practise
+FPC: searching sessions, pulling PCAP, pivoting on an indicator.
+
+One thing Ludus can't do for you: **feed the sensor other machines' traffic**. A
+VM normally only sees its own packets, so by default Arkime captures just its own.
+To capture the rest of the range you mirror traffic to the sensor's interface at
+the Proxmox level — a one-off, node-side step. The shape of it, run as root on the
+node (swap in the real tap names — `qm config <vmid>` and `ip link` show them):
+
+```
+# Mirror a source VM's tap to the Arkime VM's tap (both directions)
+SRC=tap101i0        # the VM you want to watch
+ARK=tap105i0        # the Arkime sensor's tap
+tc qdisc add dev "$SRC" ingress
+tc filter add dev "$SRC" parent ffff: protocol all u32 match u8 0 0 \
+   action mirred egress mirror dev "$ARK"
+tc qdisc add dev "$SRC" handle 1: root prio
+tc filter add dev "$SRC" parent 1: protocol all u32 match u8 0 0 \
+   action mirred egress mirror dev "$ARK"
+```
+
+Repeat per source VM (or script it across a bridge's taps). These rules clear on
+reboot. See Proxmox's port-mirroring notes for doing it in the VM's NIC config so
+it persists. Once traffic is arriving, Arkime indexes it and it shows up in the
+viewer.
+
 ## Building labs from Claude Desktop (MCP)
 
 As well as the GUI, the node runs a small **MCP server** (`ludus-lab-mcp`, port

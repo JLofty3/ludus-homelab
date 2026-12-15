@@ -1,0 +1,154 @@
+---
+# Install an Arkime full-packet-capture sensor with a local OpenSearch backend.
+# This is a big, best-effort install: risky downloads don't hard-fail the deploy,
+# they log a note so you can finish it on the box. See the README for how to
+# mirror range traffic to this sensor (Ludus can't set up a SPAN port itself).
+
+- name: Work out the capture interface
+  ansible.builtin.set_fact:
+    arkime_iface: "{{ arkime_capture_interface or ansible_default_ipv4.interface }}"
+
+# -------- OpenSearch backend --------
+- name: Install OpenSearch
+  when: arkime_install_opensearch | bool
+  block:
+    - name: Raise vm.max_map_count for OpenSearch
+      ansible.builtin.shell: |
+        sysctl -w vm.max_map_count=262144
+        grep -q '^vm.max_map_count' /etc/sysctl.conf || echo 'vm.max_map_count=262144' >> /etc/sysctl.conf
+      changed_when: false
+
+    - name: Ensure the apt keyring directory exists
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+
+    - name: Add the OpenSearch APT key
+      ansible.builtin.get_url:
+        url: https://artifacts.opensearch.org/publickeys/opensearch-release-pgp-2023.pub
+        dest: /etc/apt/keyrings/opensearch.asc
+        mode: "0644"
+
+    - name: Add the OpenSearch 2.x APT repo
+      ansible.builtin.apt_repository:
+        repo: "deb [signed-by=/etc/apt/keyrings/opensearch.asc] https://artifacts.opensearch.org/releases/bundle/opensearch/2.x/apt stable main"
+        filename: opensearch-2.x
+        state: present
+
+    - name: Install OpenSearch
+      ansible.builtin.apt:
+        name: opensearch
+        update_cache: true
+        state: present
+      environment:
+        OPENSEARCH_INITIAL_ADMIN_PASSWORD: "{{ arkime_opensearch_admin_password }}"
+
+    - name: Configure OpenSearch as a single node with security off (lab backend)
+      ansible.builtin.copy:
+        dest: /etc/opensearch/opensearch.yml
+        content: |
+          cluster.name: arkime
+          node.name: arkime
+          network.host: 127.0.0.1
+          http.port: 9200
+          discovery.type: single-node
+          plugins.security.disabled: true
+        owner: opensearch
+        group: opensearch
+        mode: "0660"
+      notify: restart opensearch
+
+    - name: Start OpenSearch
+      ansible.builtin.systemd:
+        name: opensearch
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Flush handlers so OpenSearch restarts with the new config now
+      ansible.builtin.meta: flush_handlers
+
+    - name: Wait for OpenSearch to answer
+      ansible.builtin.uri:
+        url: "{{ arkime_opensearch_url }}"
+        status_code: 200
+      register: os_up
+      retries: 30
+      delay: 10
+      until: os_up is succeeded
+      failed_when: false
+  rescue:
+    - name: OpenSearch install hit a snag
+      ansible.builtin.debug:
+        msg: >-
+          OpenSearch didn't fully install or start - finish it on the box, then
+          run Arkime's db.pl init. Continuing with the rest.
+
+# -------- Arkime --------
+- name: Download the Arkime package
+  ansible.builtin.get_url:
+    url: "{{ arkime_deb_url }}"
+    dest: /tmp/arkime.deb
+    mode: "0644"
+  ignore_errors: true
+  register: arkime_dl
+
+- name: Install Arkime
+  ansible.builtin.apt:
+    deb: /tmp/arkime.deb
+    state: present
+  when: arkime_dl is succeeded
+  ignore_errors: true
+  register: arkime_install
+
+- name: Configure Arkime
+  when: arkime_install is succeeded
+  block:
+    - name: Write the Arkime config
+      ansible.builtin.template:
+        src: config.ini.j2
+        dest: /opt/arkime/etc/config.ini
+        mode: "0644"
+
+    - name: Put the capture interface into promiscuous mode
+      ansible.builtin.command: "ip link set {{ arkime_iface }} promisc on"
+      changed_when: false
+      failed_when: false
+
+    - name: Initialise the Arkime OpenSearch database
+      ansible.builtin.shell: "echo INIT | /opt/arkime/db/db.pl {{ arkime_opensearch_url }} init"
+      args:
+        creates: /opt/arkime/etc/.db-initialised
+      register: arkime_db
+      failed_when: false
+
+    - name: Mark the database initialised
+      ansible.builtin.file:
+        path: /opt/arkime/etc/.db-initialised
+        state: touch
+      when: arkime_db is succeeded
+
+    - name: Add the Arkime admin user
+      ansible.builtin.command: >-
+        /opt/arkime/bin/arkime_add_user.sh {{ arkime_admin_user }} "Arkime admin"
+        {{ arkime_admin_password }} --admin
+      changed_when: false
+      failed_when: false
+
+    - name: Enable and start Arkime capture and viewer
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+        daemon_reload: true
+      loop:
+        - arkimecapture
+        - arkimeviewer
+      failed_when: false
+  rescue:
+    - name: Arkime config needs finishing on the box
+      ansible.builtin.debug:
+        msg: >-
+          Arkime installed but its config / DB init needs finishing on the box
+          (run /opt/arkime/bin/Configure and db.pl init). Continuing.
