@@ -288,6 +288,38 @@ def register_tools(mcp):
         return _guard(web.operation_report, _clean_id(range_id), str(operation_id))
 
     @mcp.tool()
+    def operation_hint(range_id: str, operation_id: str, level: int = 1) -> dict:
+        """A GRADUATED hint for a CALDERA operation, so a stuck analyst gets just a
+        nudge instead of the whole answer. The tool returns ONLY as much as the
+        level allows, so there's no risk of over-revealing:
+          level 1 - how big it is and which ATT&CK tactics are involved
+          level 2 - + which hosts were hit and the rough time window
+          level 3 - + the specific techniques (IDs and names)
+          level 4 - the full answer key (same as operation_report)
+        Start at 1 and climb only as needed."""
+        try:
+            level = int(level)
+        except (TypeError, ValueError):
+            level = 1
+        level = max(1, min(4, level))
+        r = _guard(web.operation_report, _clean_id(range_id), str(operation_id))
+        tl = r.get("timeline") or []
+        times = [e.get("time") for e in tl if e.get("time")]
+        out = {"operation": r.get("operation"), "state": r.get("state"), "level": level,
+               "steps": r.get("steps"), "host_count": len(r.get("hosts") or []),
+               "tactics": r.get("tactics") or []}
+        if level >= 2:
+            out["hosts"] = r.get("hosts") or []
+            out["time_window"] = ({"first": times[0], "last": times[-1]} if times else {})
+        if level >= 3:
+            out["techniques"] = r.get("techniques") or []
+        if level >= 4:
+            out["timeline"] = tl
+        out["next"] = ("That's the full answer key — nothing held back."
+                       if level >= 4 else f"Still stuck? Ask for a level-{level + 1} hint.")
+        return out
+
+    @mcp.tool()
     def run_random_emulation(range_id: str, name: str = "") -> dict:
         """Start a CALDERA operation with a RANDOM adversary profile on this lab -
         a 'blind' incident for IR practice: the user investigates without knowing

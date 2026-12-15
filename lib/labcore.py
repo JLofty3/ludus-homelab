@@ -18,7 +18,7 @@ import tempfile
 
 import yaml
 
-VERSION = "1.18.0"
+VERSION = "1.19.0"
 LUDUS = os.environ.get("LUDUS_BIN", "ludus")
 KEY_FILES = [p for p in (os.environ.get("LAB_KEY_FILE"), "/root/.config/ludus-lab/env", "/etc/ludus-lab/env") if p]
 DEFAULT_ROUTER_TEMPLATE = "debian-13-x64-server-template"
@@ -1482,19 +1482,31 @@ def apply_addons(cfg, keys, dfir_template=None):
         # A CALDERA server on its own VM, plus an agent on each Windows endpoint
         # (Defender tamed first) so operations have a target. The Red page and MCP
         # discover the server via its role, so Claude can drive it on any lab.
-        server = tool_server("caldera", "debian-12-x64-server-template", vlan, 15, 4, 2,
-                             "homelab.homelab_caldera", {})
-        new_vms.append(server)
-        ports += ["8888"]   # CALDERA web UI + REST API
-        agent_server = "http://10.{{ range_second_octet }}.%d.15:8888" % vlan
+        # If the lab already builds a CALDERA server (e.g. the detection lab's
+        # caldera engine), reuse it rather than creating a second VM with the same
+        # name - a duplicate vm_name would make Ludus reject the whole config.
+        existing = next((v for v in vms(cfg)
+                         if any(str(r) == "homelab.homelab_caldera" for r in role_names(v))), None)
+        if existing:
+            server = existing
+            cal_vlan, cal_octet = existing.get("vlan", vlan), existing.get("ip_last_octet", 15)
+            notes.append("This lab already includes a CALDERA server, so the add-on reused it instead of "
+                         "building a second one.")
+        else:
+            server = tool_server("caldera", "debian-12-x64-server-template", vlan, 15, 4, 2,
+                                 "homelab.homelab_caldera", {})
+            new_vms.append(server)
+            ports += ["8888"]   # CALDERA web UI + REST API
+            cal_vlan, cal_octet = vlan, 15
+            notes.append("CALDERA server added, with an agent deployed to each Windows endpoint. Claude can "
+                         "drive its operations from the Red page / MCP automatically once it's deployed.")
+        agent_server = "http://10.{{ range_second_octet }}.%d.%d:8888" % (cal_vlan, cal_octet)
         for vm in endpoints:
             if os_family(vm.get("template")) == "windows":
                 add_role(vm, "homelab.homelab_defender_off")
                 add_role(vm, "homelab.homelab_caldera_agent",
                          (server["vm_name"], "homelab.homelab_caldera"),
                          {"caldera_agent_server": agent_server})
-        notes.append("CALDERA server added, with an agent deployed to each Windows endpoint. Claude can "
-                     "drive its operations from the Red page / MCP automatically once it's deployed.")
 
     if "atomic" in keys:
         # Atomic Red Team runs on the endpoints, so add it to each Windows box

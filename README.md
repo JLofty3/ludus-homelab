@@ -489,8 +489,12 @@ plugin enabled, so you can run real adversary profiles by name — *"emulate APT
 **answer key**: `operation_report` returns the ground-truth ATT&CK timeline of
 exactly what ran, when, and on which host, so you can grade your hunt against what
 truly happened — and the Red page has a *Reveal answer key* button on each
-operation for the same thing. For the hardest practice, have Claude run a **blind
-drill**: `run_random_emulation` starts a random profile without telling you which,
+operation for the same thing. **Stuck mid-hunt?** Ask for a hint rather than the
+whole answer — `operation_hint` rations it by level (1 = how big it is and which
+tactics; 2 = + which hosts and the rough time window; 3 = + the specific
+techniques; 4 = the full key), so you can get a nudge without spoiling it. For the
+hardest practice, have Claude run a **blind drill**: `run_random_emulation` starts
+a random profile without telling you which,
 so you walk into an unknown incident. Pair it with a scheduled task (*"every
 weekday at 8am, start a random emulation on range X and don't tell me what it
 is"*) to sit down to a fresh case each morning. Snapshot the range first
