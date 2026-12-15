@@ -13,3 +13,9 @@ caldera_build_ui: true
 
 # Port the CALDERA server listens on (its web UI + REST API).
 caldera_port: 8888
+
+# CALDERA's red API key. With --insecure, CALDERA uses conf/default.yml, whose
+# shipped key is ADMIN123; we pin it so the lab builder can drive the REST API
+# automatically with no node-side setup. It's the standard CALDERA lab default -
+# keep the range private.
+caldera_api_key: ADMIN123

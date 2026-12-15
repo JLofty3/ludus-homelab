@@ -76,6 +76,15 @@
     mode: "0644"
   notify: restart caldera
 
+# Pin the red API key (in default.yml, which --insecure uses) so the lab builder
+# can drive the REST API automatically - no node-side key to set.
+- name: Pin CALDERA's red API key
+  ansible.builtin.replace:
+    path: "{{ caldera_install_dir }}/conf/default.yml"
+    regexp: '^(api_key_red:).*'
+    replace: '\1 {{ caldera_api_key }}'
+  notify: restart caldera
+
 - name: Enable and start CALDERA
   ansible.builtin.systemd:
     name: caldera
@@ -83,21 +92,8 @@
     state: started
     daemon_reload: true
 
-# Surface the API key so the lab builder's Red page / MCP can drive operations.
-# Safe read of CALDERA's own config - we don't rewrite it.
-- name: Read the CALDERA API key
-  ansible.builtin.shell: >-
-    set -o pipefail;
-    grep -h -E '^api_key_red:' {{ caldera_install_dir }}/conf/local.yml {{ caldera_install_dir }}/conf/default.yml 2>/dev/null
-    | head -1 | awk '{print $2}'
-  args:
-    executable: /bin/bash
-  register: caldera_api_key
-  changed_when: false
-  failed_when: false
-
-- name: Show the CALDERA API key for the lab builder
+- name: Confirm the lab builder can drive this CALDERA
   ansible.builtin.debug:
     msg: >-
-      CALDERA API key (api_key_red): {{ caldera_api_key.stdout | default('') | trim or 'see conf/local.yml on this VM' }}.
-      Set LAB_CALDERA_KEY on the node to this so the Red page can drive operations.
+      CALDERA is up. The lab builder's Red page and MCP use its api_key_red
+      automatically - nothing to set on the node. Keep this range private.

@@ -18,7 +18,7 @@ import tempfile
 
 import yaml
 
-VERSION = "1.15.0"
+VERSION = "1.15.1"
 LUDUS = os.environ.get("LUDUS_BIN", "ludus")
 KEY_FILES = [p for p in (os.environ.get("LAB_KEY_FILE"), "/root/.config/ludus-lab/env", "/etc/ludus-lab/env") if p]
 DEFAULT_ROUTER_TEMPLATE = "debian-13-x64-server-template"
@@ -1474,8 +1474,8 @@ def apply_addons(cfg, keys, dfir_template=None):
                              "homelab.homelab_caldera", {})
         new_vms.append(server)
         ports += ["8888"]   # CALDERA web UI + REST API
-        notes.append("CALDERA server added. Claude can drive its operations from the Red page / MCP - set "
-                     "LAB_CALDERA_KEY on the node from its deploy log to enable that.")
+        notes.append("CALDERA server added. Claude can drive its operations from the Red page / MCP "
+                     "automatically once it's deployed.")
 
     if "atomic" in keys:
         # Atomic Red Team runs on the endpoints, so add it to each Windows box.

@@ -461,10 +461,11 @@ Claude (over the MCP connector) can operate CALDERA for you: ask it to list the
 adversary profiles and start an operation against a detection lab, and it runs
 autonomously while you hunt. The GUI's **Red** page shows each detection lab's
 CALDERA server, whether it's reachable, and the running/recent operations, so you
-can see where things are up to. One setup step: CALDERA prints its API key
-(`api_key_red`) in its deploy log — put that into `LAB_CALDERA_KEY` on the node
-(e.g. in `/etc/ludus-lab/env`) and restart `ludus-lab-web` and `ludus-lab-mcp`, so
-the page and the MCP can drive it. Everything still runs inside the isolated range.
+can see where things are up to. No setup needed: the CALDERA role pins its API
+key to CALDERA's standard lab default, and the builder uses it automatically — so
+once a CALDERA server is deployed, the Red page and Claude can drive it straight
+away. (If you ever change the key, set `LAB_CALDERA_KEY` on the node to match.)
+Everything still runs inside the isolated range.
 
 ## Full packet capture (Arkime)
 

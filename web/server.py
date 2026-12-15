@@ -49,7 +49,9 @@ KEY = os.environ.get("LAB_WEB_KEY", "/etc/ludus-lab/tls/key.pem")
 CA = os.environ.get("LAB_WEB_CA", "/etc/ludus-lab/tls/ca.crt")
 MCP_PORT = int(os.environ.get("LAB_MCP_PORT", "8444"))
 MCP_TOKEN = os.environ.get("LAB_MCP_TOKEN", "")
-CALDERA_KEY = os.environ.get("LAB_CALDERA_KEY", "")   # api_key_red, from a detection lab's CALDERA deploy log
+# CALDERA's api_key_red. The caldera role pins it to CALDERA's standard --insecure
+# default, so this works automatically; override with LAB_CALDERA_KEY if you changed it.
+CALDERA_KEY = os.environ.get("LAB_CALDERA_KEY") or "ADMIN123"
 PLAIN_HTTP = os.environ.get("LAB_WEB_PLAIN_HTTP") == "1"
 PROXMOX_URL = os.environ.get("PROXMOX_URL", "https://127.0.0.1:8006").rstrip("/")
 PROXMOX_NODE = os.environ.get("PROXMOX_NODE", "")
