@@ -926,11 +926,29 @@ def refresh_sources():
                        "rebuild a template to pick up its latest image."}
 
 
+# When a template was first seen building, so we can show elapsed/estimated
+# progress. In-memory: a web-service restart just restarts the estimate.
+_BUILD_SINCE = {}
+
+
 def templates_payload():
     states = template_states()
     known = {t for entries in core.OS_CATALOGS.values() for _, t in entries}
-    installed = [{"template": name, "label": core.os_label(name), "state": state}
-                 for name, state in sorted(states.items(), key=lambda kv: core.os_label(kv[0]))]
+    now = time.time()
+    installed = []
+    for name, state in sorted(states.items(), key=lambda kv: core.os_label(kv[0])):
+        row = {"template": name, "label": core.os_label(name), "state": state}
+        if state == "building":
+            start = _BUILD_SINCE.setdefault(name, now)
+            total = max(60, core.typical_template_minutes(name) * 60)
+            elapsed = max(0, int(now - start))
+            row["elapsed"] = elapsed
+            row["eta"] = total
+            # Honest estimate, not a real packer %. Hold at 95 until it's ready.
+            row["pct"] = min(95, int(elapsed * 100 / total))
+        else:
+            _BUILD_SINCE.pop(name, None)
+        installed.append(row)
     extra = [{"template": t, "label": core.os_label(t)} for t in sorted(known - set(states), key=core.os_label)]
     return {"templates": installed, "available": extra}
 

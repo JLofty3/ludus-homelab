@@ -1130,8 +1130,9 @@
       table.replaceChildren(h("div", { class: "detail-head" }, h("h3", { text: "On this node" }), all),
         scrollTable(h("thead", {}, h("tr", {}, ["Operating system", "Template", "Status"].map((t) => h("th", { text: t })))),
           h("tbody", {}, d.templates.map((t) => h("tr", {}, h("td", { text: t.label }), h("td", { class: "muted", text: t.template }),
-            h("td", {}, h("span", { class: "state " + (t.state === "ready" ? "state-ready" : t.state === "building" ? "state-building" : "state-missing"),
-              text: t.state === "ready" ? "Ready" : t.state === "building" ? "Building" : "Not built" })))))));
+            h("td", {}, t.state === "building" ? buildBar(t)
+              : h("span", { class: "state " + (t.state === "ready" ? "state-ready" : "state-missing"),
+                text: t.state === "ready" ? "Ready" : "Not built" })))))));
 
       if (d.available.length) {
         const select = h("select", { id: "add-template" }, d.available.map((t) => h("option", { value: t.template, text: t.label })));
@@ -1150,6 +1151,40 @@
     };
     await draw();
     every(15000, () => { if (document.body.contains(table)) draw(); });
+    every(1000, tickBars);   // glide the build bars between server polls
+  }
+
+  function fmtElapsed(s) {
+    s = Math.max(0, Math.floor(s));
+    if (s < 60) return s + "s";
+    const m = Math.floor(s / 60);
+    return m < 60 ? m + "m" : Math.floor(m / 60) + "h " + String(m % 60).padStart(2, "0") + "m";
+  }
+
+  function buildBar(t) {
+    const known = typeof t.pct === "number";
+    const fill = h("div", { class: "tbar-fill" + (known ? "" : " tbar-indet") });
+    if (known) fill.style.width = t.pct + "%";
+    const label = h("span", { class: "tbar-label",
+      text: known ? "Building " + t.pct + "% · " + fmtElapsed(t.elapsed) : "Building…" });
+    const wrap = h("div", { class: "tbar-wrap" }, label, h("div", { class: "tbar-track" }, fill));
+    if (known) { wrap.dataset.eta = t.eta; wrap.dataset.base = t.elapsed; wrap.dataset.started = Date.now(); }
+    return wrap;
+  }
+
+  // Advance the build bars each second between the 15s server polls, then the
+  // next poll reconciles them with the node's real state.
+  function tickBars() {
+    document.querySelectorAll(".tbar-wrap[data-eta]").forEach((w) => {
+      const eta = +w.dataset.eta;
+      if (!eta) return;
+      const elapsed = (+w.dataset.base) + (Date.now() - (+w.dataset.started)) / 1000;
+      const pct = Math.min(95, Math.round(elapsed * 100 / eta));
+      const fill = w.querySelector(".tbar-fill");
+      if (fill) fill.style.width = pct + "%";
+      const label = w.querySelector(".tbar-label");
+      if (label) label.textContent = "Building " + pct + "% · " + fmtElapsed(elapsed);
+    });
   }
 
   // ---------------------------------------------------------------- connect

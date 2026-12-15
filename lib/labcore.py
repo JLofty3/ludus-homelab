@@ -8,6 +8,7 @@ answers and show results.
 """
 
 import copy
+import random
 import json
 import math
 import os
@@ -17,7 +18,7 @@ import tempfile
 
 import yaml
 
-VERSION = "1.10.1"
+VERSION = "1.11.0"
 LUDUS = os.environ.get("LUDUS_BIN", "ludus")
 KEY_FILES = [p for p in (os.environ.get("LAB_KEY_FILE"), "/root/.config/ludus-lab/env", "/etc/ludus-lab/env") if p]
 DEFAULT_ROUTER_TEMPLATE = "debian-13-x64-server-template"
@@ -385,6 +386,15 @@ def template_states():
     return states
 
 
+def typical_template_minutes(name):
+    """Rough one-off build time (minutes) for a template. Used both for the build
+    estimate and for the live progress bar's time-based percentage."""
+    fam = os_family(name)
+    if fam == "windows":
+        return 55
+    return 20 if "desktop" in str(name) else 12
+
+
 STATE_NOTES = {"ready": "ready", "building": "building now", "not built": "needs a one-off build",
                None: "downloads and builds the first time"}
 
@@ -642,12 +652,31 @@ def _ad_parts(cfg):
     return machines, dc, workstations, kali
 
 
+# Cyber/techy domain names, used as a fun default for any lab with a domain
+# controller. Tame enough to say out loud, cool enough to feel like a range.
+# ".local" is deliberately left out of the TLDs so these never clash with the
+# node's own mDNS name.
+_DOMAIN_WORDS = [
+    "cobalt", "blackice", "nebula", "ironveil", "vortex", "phantom", "cipher",
+    "obsidian", "specter", "havoc", "citadel", "warden", "nexus", "onyx", "raven",
+    "wraith", "pulsar", "quantum", "zenith", "umbra", "kraken", "basilisk", "hydra",
+    "tempest", "falcon", "nightfall", "redshift", "voidstar", "ghostnet", "ironclad",
+    "blackout", "overwatch", "sentinel", "cryptic", "darkmatter", "nightshade",
+]
+_DOMAIN_TLDS = ["lab", "corp", "net", "internal", "sec", "range", "hq"]
+
+
+def themed_domain():
+    """A random cyber/techy FQDN like 'blackice.corp', for a domain default."""
+    return "{}.{}".format(random.choice(_DOMAIN_WORDS), random.choice(_DOMAIN_TLDS))
+
+
 def schema_ad_basic(cfg):
     machines, dc, workstations, kali = _ad_parts(cfg)
     if not dc or not workstations:
         return []
     fields = [
-        {"key": "domain", "type": "text", "label": "Domain name", "default": dc["domain"]["fqdn"],
+        {"key": "domain", "type": "text", "label": "Domain name", "default": themed_domain(),
          "validate": "fqdn", "help": "e.g. homelab.lan. The first part becomes the NetBIOS name."},
         {"key": "dc_template", "type": "template", "catalog": "windows_server",
          "label": "Domain controller version", "default": dc["template"]},
@@ -762,7 +791,7 @@ def schema_detection_lab(cfg):
          "choices": DETLAB_ENGINES, "group": "Emulation",
          "help": "Which framework generates the activity. The technique and APT content "
                  "comes from the frameworks' own ATT&CK-mapped libraries."},
-        {"key": "domain", "type": "text", "label": "Domain name", "default": dc["domain"]["fqdn"],
+        {"key": "domain", "type": "text", "label": "Domain name", "default": themed_domain(),
          "validate": "fqdn", "group": "Domain", "help": "e.g. detect.lan."},
         {"key": "dc_template", "type": "template", "catalog": "windows_server",
          "label": "Domain controller version", "default": dc["template"], "group": "Domain"},
@@ -1498,8 +1527,7 @@ def build_time_estimate(cfg, states):
     for t in templates_needed(cfg):
         if states.get(t) == "ready":
             continue
-        fam = os_family(t)
-        tmpl_min += 55 if fam == "windows" else (20 if "desktop" in str(t) else 12)
+        tmpl_min += typical_template_minutes(t)
 
     deploy_min = 4  # router + range plumbing
     for vm in vms(cfg):

@@ -19,6 +19,7 @@ WEB_USER=ludus-lab
 WEB_HOME=/var/lib/ludus-lab
 WEB_ETC=/etc/ludus-lab
 WEB_PORT=8443
+MDNS_NAME=citadel.local   # friendly LAN hostname for the GUI (https://citadel.local:8443); change to taste
 WEB_UNIT=/etc/systemd/system/ludus-lab-web.service
 LUDUS_DIR=/opt/ludus
 # Roles for the security tooling add-ons.
@@ -372,6 +373,7 @@ fi
 #    serverAuth usage, so the cert is built to those rules.
 if [[ ! -s "$SRV_CRT" || ! -s "$SRV_KEY" ]] \
    || ! openssl x509 -in "$SRV_CRT" -noout -ext subjectAltName 2>/dev/null | grep -q "IP Address:$NODE_IP" \
+   || ! openssl x509 -in "$SRV_CRT" -noout -ext subjectAltName 2>/dev/null | grep -q "DNS:$MDNS_NAME" \
    || ! openssl verify -CAfile "$CA_CRT" "$SRV_CRT" >/dev/null 2>&1; then
   SRV_EXT="$WEB_ETC/tls/server-ext.cnf"
   {
@@ -379,7 +381,7 @@ if [[ ! -s "$SRV_CRT" || ! -s "$SRV_KEY" ]] \
     printf 'basicConstraints=CA:FALSE\n'
     printf 'keyUsage=critical,digitalSignature,keyEncipherment\n'
     printf 'extendedKeyUsage=serverAuth\n'
-    printf 'subjectAltName=IP:%s,IP:127.0.0.1,DNS:%s,DNS:localhost\n' "$NODE_IP" "$(hostname)"
+    printf 'subjectAltName=IP:%s,IP:127.0.0.1,DNS:%s,DNS:%s,DNS:localhost\n' "$NODE_IP" "$MDNS_NAME" "$(hostname)"
   } > "$SRV_EXT"
   { openssl req -newkey rsa:2048 -nodes -keyout "$SRV_KEY.tmp" -out "$WEB_ETC/tls/server.csr" \
       -subj "/CN=$NODE_IP" >/dev/null 2>&1 \
@@ -398,6 +400,48 @@ chmod 640 "$SRV_KEY"                          # server key: readable by the web 
 
 if ss -ltnH "sport = :$WEB_PORT" 2>/dev/null | grep -q . && ! systemctl is-active --quiet ludus-lab-web; then
   warn "Something else is already listening on port $WEB_PORT. Edit LAB_WEB_PORT in $WEB_UNIT and re-run."
+fi
+
+# --- Friendly LAN name via mDNS ----------------------------------------------
+# Advertise the GUI as https://$MDNS_NAME:$WEB_PORT on the local network so you
+# don't have to remember the IP. This uses mDNS (Avahi) - no DNS server, no
+# router or client changes - and publishes an extra .local name without touching
+# the node's real hostname (Ludus and Proxmox depend on that). Macs, iPhones and
+# Windows resolve .local out of the box; a few Android browsers don't, so the IP
+# always keeps working. The name is in the certificate's SANs above, so there's
+# no warning either way.
+say "Setting up the $MDNS_NAME name on your LAN"
+MDNS_UNIT=/etc/systemd/system/ludus-lab-mdns.service
+if apt-get install -y -q avahi-daemon avahi-utils >/dev/null 2>&1; then
+  systemctl enable --now avahi-daemon >/dev/null 2>&1 || true
+  cat > "$MDNS_UNIT" <<UNIT
+[Unit]
+Description=Advertise $MDNS_NAME on the LAN (mDNS) for the lab builder GUI
+After=network-online.target avahi-daemon.service
+Wants=network-online.target
+Requires=avahi-daemon.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/avahi-publish -a -R $MDNS_NAME $NODE_IP
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  systemctl daemon-reload || true
+  systemctl enable --quiet ludus-lab-mdns || true
+  systemctl restart ludus-lab-mdns || true
+  sleep 1
+  if systemctl is-active --quiet ludus-lab-mdns; then
+    ok "GUI also reachable at https://$MDNS_NAME:$WEB_PORT on your LAN"
+  else
+    warn "The $MDNS_NAME name didn't start; the IP still works. See: journalctl -u ludus-lab-mdns -n 20"
+  fi
+else
+  warn "Couldn't install Avahi (needs internet). Reach the GUI by IP for now; re-run setup.sh to retry the $MDNS_NAME name."
 fi
 
 cat > "$WEB_UNIT" <<UNIT

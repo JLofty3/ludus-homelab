@@ -363,6 +363,16 @@ details[open] > summary::before { transform: rotate(90deg); }
 .mcp-config { margin: 10px 0; padding: 12px 14px; background: var(--sunk); border: 1px solid var(--line); border-radius: var(--r-sm); font: 0.78rem/1.5 var(--mono); white-space: pre; overflow-x: auto; color: var(--ink); }
 .mcp-ok { color: var(--ok, #3fb950); font-weight: 600; }
 
+/* ---------- live template build progress ---------- */
+.tbar-wrap { display: grid; gap: 5px; min-width: 160px; }
+.tbar-label { font-size: 0.78rem; color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tbar-track { height: 6px; background: var(--sunk); border-radius: 999px; overflow: hidden; }
+.tbar-fill { position: relative; height: 100%; width: 0; border-radius: 999px; overflow: hidden; background: linear-gradient(90deg, var(--accent), var(--accent-strong, var(--accent))); transition: width 1s linear; }
+.tbar-fill::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent); transform: translateX(-100%); animation: tbar-sheen 1.8s linear infinite; }
+.tbar-indet { width: 35% !important; animation: tbar-indet 1.3s ease-in-out infinite; }
+@keyframes tbar-sheen { to { transform: translateX(300%); } }
+@keyframes tbar-indet { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
+
 .log { margin: 0; padding: 14px; max-height: 420px; overflow: auto; background: var(--sunk); border: 1px solid var(--line); border-radius: var(--r-sm); font: 0.78rem/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
 .inline-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
 .inline-form .field { min-width: 200px; flex: 1; }
