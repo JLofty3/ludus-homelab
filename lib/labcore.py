@@ -18,7 +18,7 @@ import tempfile
 
 import yaml
 
-VERSION = "1.16.0"
+VERSION = "1.17.0"
 LUDUS = os.environ.get("LUDUS_BIN", "ludus")
 KEY_FILES = [p for p in (os.environ.get("LAB_KEY_FILE"), "/root/.config/ludus-lab/env", "/etc/ludus-lab/env") if p]
 DEFAULT_ROUTER_TEMPLATE = "debian-13-x64-server-template"
@@ -903,6 +903,8 @@ def apply_soc(cfg, o):
         roles.append(_SOC_ELASTIC_ROLE)
     if want_velo:
         roles.append(_SOC_VELO_ROLE)
+        # Pull the community artifact exchange onto the Velociraptor server.
+        roles.append("homelab.homelab_velociraptor_artifacts")
     soc["roles"] = roles
     # Trim the IIS instructions page to the engines actually running.
     if iis:
@@ -1452,6 +1454,8 @@ def apply_addons(cfg, keys, dfir_template=None):
                              "ludus_velociraptor_server",
                              {"velociraptor_admin_user": "admin", "velociraptor_admin_password": VELOCIRAPTOR_PASSWORD},
                              packages=["python3-pexpect"])
+        # Pull the community artifact exchange onto the Velociraptor server.
+        add_role(server, "homelab.homelab_velociraptor_artifacts")
         new_vms.append(server)
         ports += ["8000", "8889"]
         skipped = []
@@ -1682,6 +1686,8 @@ def build_time_estimate(cfg, states):
                            18 if "caldera" in names else
                            18 if ("elastic" in names or "wazuh" in names) else
                            20 if "dfir_tools" in names else 10)
+            if "velociraptor_artifacts" in names:
+                deploy_min += 3   # download + import the community artifact exchange
             continue
         fam = os_family(vm.get("template"))
         vm_min = 12 if fam == "windows" else 6

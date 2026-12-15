@@ -1,0 +1,29 @@
+---
+# Pull the community Velociraptor Artifact Exchange into the server on deploy.
+# Set false to leave the server with only its built-in artifacts.
+velociraptor_import_exchange: true
+
+# Where the Velociraptor server role (fmurer.ludus_velociraptor_server) installs
+# things. Overridable if you swap in a differently-laid-out server role.
+velociraptor_install_path: /opt/velociraptor
+velociraptor_bin: "{{ velociraptor_install_path }}/velociraptor"
+velociraptor_server_config: "{{ velociraptor_install_path }}/server.config.yaml"
+
+# The deb server package runs the service as this user and owns the datastore;
+# we import as that user so the new artifact definitions are written with the
+# right ownership.
+velociraptor_service_user: velociraptor
+velociraptor_service_name: velociraptor_server
+
+# Server import artifacts to try, in order - the first one this server version
+# knows wins. v0.72 ships Server.Import.ArtifactExchange; newer builds fold it
+# into Server.Import.Extras, so both are listed for version resilience.
+velociraptor_import_artifacts:
+  - Server.Import.ArtifactExchange
+  - Server.Import.Extras
+
+# Seconds to allow for the download + import before giving up.
+velociraptor_import_timeout: 600
+
+# Restart the server after import so the GUI definitely reloads the new library.
+velociraptor_restart_after_import: true

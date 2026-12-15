@@ -135,7 +135,7 @@ reach the tools.
 |---|---|---|---|
 | **Elastic Security** (ELK) | Debian VM, 8 GB: Elasticsearch, Kibana, Fleet, Elastic Defend | Windows, Debian, Ubuntu, Rocky | Kibana `https://10.x.50.10:5601`, `elastic` / `elasticpassword` |
 | **Wazuh** | Ubuntu 22.04 VM, 8 GB: Wazuh 4.12 all-in-one with SOCFortress rules | Windows, Debian, Ubuntu, Rocky | `https://10.x.50.11`, `admin` / `Wazuh-Admin-1` |
-| **Velociraptor** | Debian VM, 4 GB | Windows, Debian, Ubuntu (no Rocky client exists) | `https://10.x.50.12:8889`, `admin` / `password` |
+| **Velociraptor** | Debian VM, 4 GB; the community **Artifact Exchange** is imported on deploy | Windows, Debian, Ubuntu (no Rocky client exists) | `https://10.x.50.12:8889`, `admin` / `password` |
 | **Sysmon logging** | nothing extra | Windows | Rich Windows logging, fed into whichever SIEM you add (see below) |
 | **DFIR workstation** | Windows VM, 6 GB, your choice of version | - | RDP `10.x.50.20`, `localuser` / `password`; tools in `C:\Tools` |
 | **GHOSTS user activity** | Ubuntu 24.04 VM, 6 GB: GHOSTS server + Grafana | Windows endpoints (never the DC) | GHOSTS UI `http://10.x.50.13:8080`; Grafana `http://10.x.50.13:3000`, `admin` / `admin` |
@@ -150,6 +150,20 @@ users, groups, OUs and ACLs the first time it runs — only offered on labs that
 have an Active Directory domain. GHOSTS is only offered on labs that have a
 Windows endpoint. The builder greys out either one when the lab can't take it
 and says why.
+
+**Velociraptor community artifacts.** Wherever a Velociraptor server is built —
+the Velociraptor add-on above, or the SOC lab — the deploy also imports the
+[Velociraptor Artifact Exchange](https://docs.velociraptor.app/exchange/), the
+community's shared library of hunt and collection artifacts (persistence sweeps,
+LOLBAS, browser and registry forensics, and much more). They land in the
+server's own library, so they're ready to pick from the GUI's *Hunt* and
+*Collect* screens — a much richer kit for responding to what CALDERA throws at
+your endpoints than the built-ins alone. This runs the server's own
+`Server.Import.ArtifactExchange` artifact, needs internet at deploy, and is
+best-effort: if it can't reach the exchange, the server still comes up with its
+built-in artifacts. These are community-contributed and used at your own risk,
+which is exactly what a throwaway isolated range is for. To skip the import,
+set the role variable `velociraptor_import_exchange: false`.
 
 **What's on the DFIR workstation:** Eric Zimmerman's full toolset via his
 official `Get-ZimmermanTools` script (Timeline Explorer, Registry Explorer,

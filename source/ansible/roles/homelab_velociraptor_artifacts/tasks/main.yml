@@ -1,0 +1,78 @@
+---
+# Import the community Velociraptor Artifact Exchange into the server that the
+# velociraptor server role just installed. This runs the server's own
+# Server.Import.ArtifactExchange artifact, which downloads the exchange bundle
+# and writes the definitions into the datastore - exactly what the GUI's
+# "import" button does, so the artifacts show up in the server's library.
+#
+# Everything here is best-effort (failed_when: false): a missing install, no
+# internet at deploy, or a version mismatch must never fail the whole range.
+
+- name: Import the Velociraptor Artifact Exchange
+  when: velociraptor_import_exchange | bool
+  block:
+
+    - name: Check the Velociraptor server install is present
+      ansible.builtin.stat:
+        path: "{{ velociraptor_server_config }}"
+      register: velo_cfg
+
+    - name: Note when no Velociraptor server was found
+      ansible.builtin.debug:
+        msg: >-
+          No Velociraptor server config at {{ velociraptor_server_config }} -
+          skipping the artifact-exchange import on this host.
+      when: not velo_cfg.stat.exists
+
+    - name: Wait for the Velociraptor frontend to come up
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 8000
+        timeout: 120
+      failed_when: false
+      when: velo_cfg.stat.exists
+
+    # Try each candidate import artifact; the first one this server version
+    # knows about wins. The import writes new definitions into the datastore,
+    # so we run it as the service user to keep ownership correct.
+    - name: Import the artifact exchange (community artifacts)
+      ansible.builtin.shell: |
+        set -o pipefail
+        log=/tmp/velociraptor_exchange_import.log
+        : > "$log"
+        imported=""
+        for art in {{ velociraptor_import_artifacts | join(' ') }}; do
+          echo "== trying $art ==" >> "$log"
+          if timeout {{ velociraptor_import_timeout }} sudo -u {{ velociraptor_service_user }} \
+               {{ velociraptor_bin }} --config {{ velociraptor_server_config }} \
+               artifacts collect "$art" >> "$log" 2>&1; then
+            imported="$art"
+            break
+          fi
+        done
+        if [ -n "$imported" ]; then
+          echo "VELO_EXCHANGE_IMPORTED via $imported"
+        else
+          echo "VELO_EXCHANGE_IMPORT_FAILED"
+          tail -n 25 "$log"
+        fi
+      args:
+        executable: /bin/bash
+      register: velociraptor_exchange_import
+      changed_when: "'VELO_EXCHANGE_IMPORTED' in velociraptor_exchange_import.stdout"
+      failed_when: false
+      when: velo_cfg.stat.exists
+
+    - name: Restart Velociraptor so the GUI reloads the imported library
+      ansible.builtin.service:
+        name: "{{ velociraptor_service_name }}"
+        state: restarted
+      failed_when: false
+      when:
+        - velo_cfg.stat.exists
+        - velociraptor_restart_after_import | bool
+
+    - name: Report the artifact-exchange import result
+      ansible.builtin.debug:
+        msg: "{{ velociraptor_exchange_import.stdout_lines | default(['(import did not run)']) }}"
+      when: velo_cfg.stat.exists

@@ -1,0 +1,16 @@
+galaxy_info:
+  role_name: homelab_velociraptor_artifacts
+  author: homelab
+  description: >-
+    Imports the Velociraptor Artifact Exchange (community-contributed hunt and
+    collection artifacts) into an already-installed Velociraptor server, so the
+    server's library carries the community DFIR artifacts out of the box. Runs
+    the server's own Server.Import.ArtifactExchange artifact against the local
+    install; best-effort and safe to re-run.
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Debian
+      versions:
+        - all
+dependencies: []

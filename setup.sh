@@ -126,7 +126,8 @@ for f in lab lab-update fix-kali lib/labcore.py web/server.py web/static/index.h
          source/ansible/roles/homelab_atomic/tasks/main.yml source/ansible/roles/homelab_caldera/tasks/main.yml \
          source/blueprints/soc-lab/range-config.yml source/ansible/roles/homelab_iis_agents/tasks/main.yml \
          source/ansible/roles/homelab_arkime/tasks/main.yml \
-         source/ansible/roles/homelab_caldera_agent/tasks/main.yml source/ansible/roles/homelab_defender_off/tasks/main.yml; do
+         source/ansible/roles/homelab_caldera_agent/tasks/main.yml source/ansible/roles/homelab_defender_off/tasks/main.yml \
+         source/ansible/roles/homelab_velociraptor_artifacts/tasks/main.yml; do
   [[ -e "$HERE/$f" ]] || die "Missing $f next to setup.sh - unpack the whole ludus-homelab folder and run it from there."
 done
 # Every blueprint dir needs a blueprint.yml manifest - Ludus silently skips a
