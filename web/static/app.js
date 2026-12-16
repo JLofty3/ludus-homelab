@@ -429,6 +429,7 @@
     for (const f of lab.fields || []) B.options[f.key] = f.default;
     if (reset) { B.idTouched = false; B.nameTouched = false; }
     state.prevVms = new Set();
+    state.plan = null;   // drop the previous lab's plan so add-on availability isn't stale
   }
 
   function renderForm(form, plan) {
@@ -477,7 +478,10 @@
     const addons = h("div", { class: "addons" });
     const drawAddons = () => {
       addons.replaceChildren();
-      const na = (currentLab() || {}).addon_na || {};
+      // Prefer the plan's applicability (computed from your current choices) over
+      // the blueprint's static one, so e.g. the Custom lab offers AD/Windows
+      // add-ons once you've added a DC or an endpoint.
+      const na = (state.plan && state.plan.addon_na) || (currentLab() || {}).addon_na || {};
       for (const a of state.catalog.addons) {
         const reason = na[a.key];
         if (reason && B.addons.includes(a.key)) B.addons = B.addons.filter((k) => k !== a.key);
@@ -503,6 +507,7 @@
         addons.append(row);
       }
     };
+    state.redrawAddons = drawAddons;
     drawAddons();
 
     // Step 4: size and name
@@ -683,6 +688,7 @@
         dfir_template: B.dfir_template, ram_profile: B.ram_profile });
       if (seq !== state.planSeq) return;
       state.plan = p; state.planError = null;
+      if (state.redrawAddons) state.redrawAddons();   // availability tracks your choices
       if (!B.idTouched) { B.range_id = p.suggested_id; const i = document.getElementById("range-id"); if (i) i.value = B.range_id; }
       if (!B.nameTouched) { B.name = p.default_name; const n = document.getElementById("range-name"); if (n) n.value = B.name; }
     } catch (e) {

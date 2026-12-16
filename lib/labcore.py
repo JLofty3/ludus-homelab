@@ -18,7 +18,7 @@ import tempfile
 
 import yaml
 
-VERSION = "1.20.0"
+VERSION = "1.20.1"
 LUDUS = os.environ.get("LUDUS_BIN", "ludus")
 KEY_FILES = [p for p in (os.environ.get("LAB_KEY_FILE"), "/root/.config/ludus-lab/env", "/etc/ludus-lab/env") if p]
 DEFAULT_ROUTER_TEMPLATE = "debian-13-x64-server-template"
@@ -1754,6 +1754,18 @@ def apply_ram_profile(cfg, profile):
 # --------------------------------------------------------------------------
 # Putting a lab together
 # --------------------------------------------------------------------------
+def applied_base(blueprint_id, base_cfg, options):
+    """The config after the lab's own apply runs, before any add-ons - what the
+    add-ons will actually see. Add-on applicability must be judged against this,
+    not the raw blueprint, so a build-your-own lab (whose base is empty) still
+    offers the add-ons that its chosen machines support."""
+    cfg = copy.deepcopy(base_cfg)
+    lab = known_lab(blueprint_id)
+    if lab:
+        lab["apply"](cfg, options)
+    return cfg
+
+
 def build_lab_config(blueprint_id, base_cfg, options, addons=(), dfir_template=None,
                      ram_profile="standard", timezone=None):
     """Return (cfg, info) for a blueprint plus the user's choices. Options must be validated."""

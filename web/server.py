@@ -700,7 +700,12 @@ def compose(body):
         options = core.validate_options(schema, body.get("options") or {})
     except ValueError as exc:
         raise ApiError(400, str(exc))
-    na = core.addon_applicability(base)
+    # Judge add-on applicability against the config the lab's own apply produces
+    # from these options - not the raw blueprint, which is empty for the Custom
+    # lab. This is what makes GHOSTS/BadBlood/etc. available once you've added a
+    # DC or a Windows endpoint.
+    applied = core.applied_base(bp_id, base, options)
+    na = core.addon_applicability(applied)
     addons = [a for a in (body.get("addons") or []) if a in core.ADDON_KEYS and not na.get(a)]
     dfir_template = None
     if "dfir" in addons:
@@ -709,7 +714,7 @@ def compose(body):
             raise ApiError(400, "DFIR workstation version: pick one of the listed versions.")
     profile = "lean" if body.get("ram_profile") == "lean" else "standard"
     cfg, details = core.build_lab_config(bp_id, base, options, addons, dfir_template, profile)
-    return cfg, details, {"info": info, "addons": addons, "profile": profile}
+    return cfg, details, {"info": info, "addons": addons, "profile": profile, "addon_na": na}
 
 
 def lane_label(bp_id, vlan, members, tools_vlan):
@@ -761,6 +766,7 @@ def plan_payload(body):
         "missing_templates": missing,
         "missing_roles": roles_missing,
         "addons": details["addons"],
+        "addon_na": extra["addon_na"],
         "warnings": warnings,
         "suggested_id": core.unique_range_id(extra["info"]["range_id"], existing),
         "existing_ids": sorted(i for i in existing if i),
