@@ -703,6 +703,7 @@ alongside it. The catalogue appears there as blueprints.
   agent isn't reachable, the VM needs to be powered on with the QEMU guest agent running.
 - **"These roles aren't installed"** - re-run `./setup.sh` while the node has internet access. It installs the add-on roles.
 - **Kibana, Wazuh or Velociraptor isn't up yet** - these servers are configured after the base VMs, so they come up near the end of the build. Check **Show build errors** if the build has finished.
+- **A build is rejected with "invalid YAML: ludus.N ... windows is required (oneOf)"** - a VM in the config is missing its OS block (every VM must declare exactly one of `windows:` / `linux:` / `macOS:`). The repo ships `tests/validate_range_configs.py`, which checks every blueprint and every generated config offline for this - plus duplicate VM names/IPs, out-of-range octets and role dependencies that point at a missing VM. Run `python3 tests/validate_range_configs.py` after editing a blueprint to catch these before you deploy.
 
 ## Credits
 

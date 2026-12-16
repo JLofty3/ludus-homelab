@@ -41,6 +41,8 @@ ludus:
     ip_last_octet: 20
     ram_gb: 4
     cpus: 2
+    windows:
+      install_additional_tools: false
     testing:
       snapshot: false
       block_internet: false
