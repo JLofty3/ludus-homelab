@@ -1,0 +1,15 @@
+galaxy_info:
+  role_name: homelab_choco_software
+  author: homelab
+  description: >-
+    Installs common end-user software (browsers, archiver, text editor, media
+    player, PDF reader, SSH client) on a Windows endpoint with Chocolatey, so lab
+    machines look like real user workstations - realistic process telemetry for
+    detection, and real apps for simulated user activity (GHOSTS) to drive.
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Windows
+      versions:
+        - all
+dependencies: []

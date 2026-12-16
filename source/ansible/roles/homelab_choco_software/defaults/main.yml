@@ -1,0 +1,18 @@
+---
+# Common end-user software installed on Windows endpoints so they look like real
+# user machines rather than bare installs. Entries are Chocolatey package IDs.
+#
+# Override the list to taste. Each entry can be either a plain package id, or a
+# mapping {name: <id>, version: "<ver>"} to pin a specific (e.g. older/vulnerable)
+# build for exploitation practice - a common cyber-range use:
+#   homelab_choco_packages:
+#     - googlechrome
+#     - { name: firefox, version: "115.0" }
+homelab_choco_packages:
+  - googlechrome
+  - firefox
+  - 7zip
+  - notepadplusplus
+  - vlc
+  - putty
+  - adobereader

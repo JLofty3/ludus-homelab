@@ -1,0 +1,22 @@
+---
+# Install common end-user software with Chocolatey so Windows endpoints look like
+# real user machines - realistic process/telemetry for detection and real apps for
+# simulated user activity to drive. Best-effort: a flaky package (Chocolatey pulls
+# from upstream vendors whose download URLs drift) never fails the whole endpoint.
+- name: Install endpoint software with Chocolatey
+  chocolatey.chocolatey.win_chocolatey:
+    name: "{{ item.name | default(item) }}"
+    version: "{{ item.version | default(omit) }}"
+    state: present
+  loop: "{{ homelab_choco_packages }}"
+  register: homelab_choco_result
+  ignore_errors: true
+
+- name: Note any packages that didn't install
+  ansible.builtin.debug:
+    msg: >-
+      Chocolatey packages that failed to install:
+      {{ homelab_choco_result.results
+         | selectattr('failed', 'defined') | selectattr('failed')
+         | map(attribute='item') | list }}
+  when: homelab_choco_result is defined

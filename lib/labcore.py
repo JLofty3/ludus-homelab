@@ -18,7 +18,7 @@ import tempfile
 
 import yaml
 
-VERSION = "1.21.6"
+VERSION = "1.21.7"
 LUDUS = os.environ.get("LUDUS_BIN", "ludus")
 KEY_FILES = [p for p in (os.environ.get("LAB_KEY_FILE"), "/root/.config/ludus-lab/env", "/etc/ludus-lab/env") if p]
 DEFAULT_ROUTER_TEMPLATE = "debian-13-x64-server-template"
@@ -1471,6 +1471,11 @@ ADDONS = [
      "detail": "Rich process, network and registry logging on every Windows endpoint, fed into "
                "whichever SIEM you add: Elastic collects it through its own agent, Wazuh reads the "
                "Sysmon channel. On its own, with no SIEM, the events just stay in the Windows log."},
+    {"key": "software", "title": "Realistic endpoint software", "ram": 0, "requires_windows": True,
+     "detail": "Installs common end-user apps (Chrome, Firefox, 7-Zip, Notepad++, VLC, PuTTY, Adobe "
+               "Reader) on every Windows endpoint except the DC, with Chocolatey, so machines look "
+               "like real user workstations - realistic process telemetry for detection and real apps "
+               "for GHOSTS to drive. No server VM. The package list is editable in the role."},
     {"key": "dfir", "title": "DFIR analyst workstation", "ram": 6,
      "detail": "A Windows VM with Eric Zimmerman's tools, Hayabusa, Chainsaw, Volatility 3, Sysinternals and Wireshark."},
     {"key": "ghosts", "title": "GHOSTS user activity", "ram": 6, "requires_windows": True,
@@ -1665,6 +1670,13 @@ def apply_addons(cfg, keys, dfir_template=None):
             # channel from this install.
             if "elastic" not in keys:
                 add_role(vm, "homelab.homelab_sysmon")
+
+    if "software" in keys:
+        # Common end-user apps on the Windows endpoints (not DCs) via Chocolatey,
+        # so machines look like real user workstations rather than bare installs.
+        for vm in endpoints:
+            if os_family(vm.get("template")) == "windows" and not is_dc(vm):
+                add_role(vm, "homelab.homelab_choco_software")
 
     if "ghosts" in keys and windows_endpoints(cfg):
         server = tool_server("ghosts", "ubuntu-24.04-x64-server-template", vlan, 13, 6, 4,
