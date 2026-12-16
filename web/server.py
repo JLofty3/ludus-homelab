@@ -1275,6 +1275,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         ("POST", r"/api/setup/done", "setup_done", True),
         ("GET", r"/api/overview", "overview", True),
         ("GET", r"/api/catalog", "catalog", True),
+        ("GET", r"/api/gen/domain", "gen_domain", True),
         ("POST", r"/api/plan", "plan", True),
         ("POST", r"/api/build", "build", True),
         ("GET", r"/api/labs", "labs", True),
@@ -1444,6 +1445,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def api_mcp(self, user):
         self._json(200, mcp_info(self._is_admin()))
+
+    def api_gen_domain(self, user):
+        self._json(200, {"value": core.themed_domain()})
 
     def api_red(self, user):
         self._json(200, red_overview())

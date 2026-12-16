@@ -18,7 +18,7 @@ import tempfile
 
 import yaml
 
-VERSION = "1.19.1"
+VERSION = "1.20.0"
 LUDUS = os.environ.get("LUDUS_BIN", "ludus")
 KEY_FILES = [p for p in (os.environ.get("LAB_KEY_FILE"), "/root/.config/ludus-lab/env", "/etc/ludus-lab/env") if p]
 DEFAULT_ROUTER_TEMPLATE = "debian-13-x64-server-template"
@@ -759,6 +759,121 @@ def apply_ad_basic(cfg, o):
 
 
 # --------------------------------------------------------------------------
+# Custom lab. Compose a network from building blocks: domain controllers,
+# workstations, member servers, Linux boxes and Kali, with or without a domain.
+# Everything the dedicated labs do by hand, dialled in by count - then stack any
+# add-ons (SIEM, EDR, emulation) on top. This builds the whole VM list itself, so
+# the blueprint's base is empty.
+# --------------------------------------------------------------------------
+CUSTOM_LAN_VLAN = 10
+CUSTOM_KALI_VLAN = 99
+
+
+def schema_custom(cfg):
+    return [
+        {"key": "domain_controllers", "type": "int", "label": "Domain controllers", "min": 0, "max": 2,
+         "default": 1, "rerender": True,
+         "help": "0 = no domain (standalone / workgroup machines). 1 = a domain. 2 adds a backup DC."},
+        {"key": "domain", "type": "text", "label": "Domain name", "default": themed_domain(),
+         "validate": "fqdn", "generate": "domain", "show_if": "domain_controllers",
+         "help": "The first label becomes the NetBIOS name. Hit the dice for a fresh one."},
+        {"key": "dc_template", "type": "template", "catalog": "windows_server",
+         "label": "Domain controller version", "default": OS_CATALOGS["windows_server"][0][1],
+         "show_if": "domain_controllers"},
+        {"key": "ad_users", "type": "int", "label": "Domain users to create", "min": 0, "max": 50,
+         "default": 0, "show_if": "domain_controllers",
+         "help": "Realistic user accounts in the domain. Ludus only makes a Domain Admin; this adds the rest."},
+        {"key": "workstations", "type": "int", "label": "Windows workstations", "min": 0, "max": 5,
+         "default": 1, "rerender": True, "help": "About 6 GB each. Domain-joined if you have a DC."},
+        {"key": "ws_template", "type": "template", "catalog": "windows_client",
+         "label": "Workstation version", "default": OS_CATALOGS["windows_client"][0][1],
+         "show_if": "workstations"},
+        {"key": "office", "type": "bool", "label": "Install Microsoft Office on workstations",
+         "default": False, "show_if": "workstations", "help": "Adds a lot of build time."},
+        {"key": "member_servers", "type": "int", "label": "Windows member servers", "min": 0, "max": 3,
+         "default": 0, "rerender": True, "help": "Domain-joined Windows Servers for shares, GPO, IIS. 4 GB each."},
+        {"key": "server_template", "type": "template", "catalog": "windows_server",
+         "label": "Member server version", "default": OS_CATALOGS["windows_server"][0][1],
+         "show_if": "member_servers"},
+        {"key": "linux_servers", "type": "int", "label": "Linux servers", "min": 0, "max": 3,
+         "default": 0, "rerender": True, "help": "Plain Linux boxes. 4 GB each."},
+        {"key": "linux_template", "type": "template", "catalog": "linux_server",
+         "label": "Linux version", "default": OS_CATALOGS["linux_server"][0][1],
+         "show_if": "linux_servers"},
+        {"key": "kali", "type": "bool", "label": "Include Kali", "default": True,
+         "help": "An attacker VM on its own VLAN."},
+    ]
+
+
+def apply_custom(cfg, o):
+    machines = []
+    dc_count = o["domain_controllers"]
+    fqdn = (o.get("domain") or themed_domain()).lower()
+
+    dcs = []
+    for i in range(1, dc_count + 1):
+        dc = {
+            "vm_name": "{{ range_id }}-dc%02d" % i, "hostname": "DC%02d" % i,
+            "template": o["dc_template"], "vlan": CUSTOM_LAN_VLAN, "ip_last_octet": 10 + (i - 1),
+            "ram_gb": 6, "cpus": 2, "windows": {"sysprep": False},
+            "domain": {"fqdn": fqdn, "role": "primary-dc" if i == 1 else "alt-dc"},
+        }
+        machines.append(dc)
+        dcs.append(dc)
+    if dc_count and "win2025" in o["dc_template"]:
+        # Server 2025 DCs need at least the 2016 functional level.
+        defaults = cfg.setdefault("defaults", {})
+        defaults.setdefault("ad_domain_functional_level", "WinThreshold")
+        defaults.setdefault("ad_forest_functional_level", "WinThreshold")
+    if dcs and o.get("ad_users", 0) > 0:
+        add_role(dcs[0], "homelab.homelab_ad_users", None, {"ad_users_count": o["ad_users"]})
+
+    for i in range(1, o["member_servers"] + 1):
+        srv = {
+            "vm_name": "{{ range_id }}-srv%02d" % i, "hostname": "SRV%02d" % i,
+            "template": o["server_template"], "vlan": CUSTOM_LAN_VLAN, "ip_last_octet": 12 + (i - 1),
+            "ram_gb": 4, "cpus": 2, "windows": {"sysprep": True},
+        }
+        if dc_count:
+            srv["domain"] = {"fqdn": fqdn, "role": "member"}
+        machines.append(srv)
+
+    for i in range(1, o["workstations"] + 1):
+        win = {"sysprep": True}
+        if o.get("office"):
+            win["office_version"] = 2019
+            win["office_arch"] = "64bit"
+        ws = {
+            "vm_name": "{{ range_id }}-ws%02d" % i, "hostname": "WS%02d" % i,
+            "template": o["ws_template"], "vlan": CUSTOM_LAN_VLAN, "ip_last_octet": 20 + (i - 1),
+            "ram_gb": 6, "cpus": 2, "windows": win,
+        }
+        if dc_count:
+            ws["domain"] = {"fqdn": fqdn, "role": "member"}
+        machines.append(ws)
+
+    for i in range(1, o["linux_servers"] + 1):
+        machines.append({
+            "vm_name": "{{ range_id }}-lin%02d" % i, "hostname": "lin%02d" % i,
+            "template": o["linux_template"], "vlan": CUSTOM_LAN_VLAN, "ip_last_octet": 30 + (i - 1),
+            "ram_gb": 4, "cpus": 2, "linux": True,
+        })
+
+    if o.get("kali", True):
+        machines.append({
+            "vm_name": "{{ range_id }}-kali", "hostname": "kali",
+            "template": "kali-x64-desktop-template", "vlan": CUSTOM_KALI_VLAN, "ip_last_octet": 1,
+            "ram_gb": 4, "cpus": 4, "linux": True,
+            "testing": {"snapshot": False, "block_internet": False},
+        })
+
+    if not machines:
+        raise ValueError("Pick at least one machine - a domain controller, a workstation, "
+                         "a member server, a Linux box or Kali.")
+    cfg["ludus"] = machines
+
+
+# --------------------------------------------------------------------------
 # Detection / purple-team lab. An AD base plus a MITRE CALDERA server, with the
 # emulation engine selectable. The attack techniques come from the installed
 # frameworks (Atomic Red Team / CALDERA); this just wires the agents onto the
@@ -1213,6 +1328,14 @@ KNOWN_LABS = [
     {"suffix": "/ad-basic", "title": "Basic Active Directory lab", "range_id": "ad",
      "blurb": "A domain controller, workstations, an optional member server and Kali. Pick the Windows versions.",
      "schema": schema_ad_basic, "apply": apply_ad_basic},
+    {"suffix": "/custom", "title": "Custom lab (build your own)", "range_id": "lab",
+     "blurb": "Compose a network from parts: choose how many domain controllers, workstations, member "
+              "servers and Linux boxes, run a domain or not, add real AD users and Kali. Want just a lone "
+              "DC or a single workstation? Set the others to zero. Stack any add-ons on top.",
+     "note": "Set domain controllers to 0 for standalone/workgroup machines. 'Domain users to create' adds "
+             "real accounts (Ludus itself only makes a Domain Admin). Everything lands on one LAN with Kali "
+             "on its own VLAN; add a SIEM, EDR or CALDERA from the add-ons just like any other lab.",
+     "schema": schema_custom, "apply": apply_custom},
     {"suffix": "/detection-lab", "title": "Detection lab", "range_id": "det",
      "blurb": "A purple-team range: a domain, Windows endpoints and a MITRE CALDERA server, with "
               "Atomic Red Team and/or CALDERA to generate ATT&CK-mapped telemetry. Pick the engine when you build.",
@@ -1346,6 +1469,10 @@ ADDONS = [
                "Heavy: ~12 GB of Docker images and a bundled LLM."},
     {"key": "badblood", "title": "BadBlood (random AD objects)", "ram": 0, "requires_dc": True,
      "detail": "Fills the domain with thousands of realistic users, groups, OUs and ACLs. Runs on the domain controller."},
+    {"key": "ad_users", "title": "Realistic AD users", "ram": 0, "requires_dc": True,
+     "detail": "Creates a handful of real domain user accounts in department groups on the domain controller - "
+               "Ludus itself only makes a Domain Admin. A controllable alternative to BadBlood's thousands "
+               "(the Custom lab lets you pick the exact number)."},
 ]
 ADDON_KEYS = [a["key"] for a in ADDONS]
 
@@ -1546,6 +1673,11 @@ def apply_addons(cfg, keys, dfir_template=None):
         for dc in primary_dcs(cfg):
             # BadBlood runs last on the DC: it clones from GitHub and adds thousands of AD objects.
             add_role(dc, "ludus_badblood")
+
+    if "ad_users" in keys:
+        # A controllable set of real domain users (the role's default count) on the DC.
+        for dc in primary_dcs(cfg):
+            add_role(dc, "homelab.homelab_ad_users")
 
     if "dfir" in keys:
         new_vms.append({

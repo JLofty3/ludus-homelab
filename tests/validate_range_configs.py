@@ -26,12 +26,11 @@ sys.path.insert(0, os.path.join(ROOT, "lib"))
 import labcore as core  # noqa: E402
 
 PASSWORD = "Sup3rSecret!"
-ADDON_SINGLES = ["elastic", "wazuh", "velociraptor", "arkime", "caldera",
-                 "atomic", "sysmon", "ghosts", "badblood", "dfir_tools"]
+ADDON_SINGLES = list(core.ADDON_KEYS)   # every add-on, so new ones are covered automatically
 ADDON_COMBOS = [["caldera", "atomic"], ["elastic", "sysmon"],
                 ["velociraptor", "arkime"], ["caldera", "atomic", "velociraptor", "elastic"]]
 # Add-ons are only meaningful on the full attack-range blueprints.
-ADDON_LABS = {"/ad-basic", "/detection-lab", "/soc-lab"}
+ADDON_LABS = {"/ad-basic", "/custom", "/detection-lab", "/soc-lab"}
 
 errors = []
 checks = 0

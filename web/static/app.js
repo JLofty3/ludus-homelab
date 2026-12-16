@@ -582,7 +582,18 @@
       const input = h("input", { type: "text", id, value: values[f.key], spellcheck: "false", "aria-describedby": help ? `${id}-help` : false });
       let t;
       input.addEventListener("input", () => { clearTimeout(t); t = setTimeout(() => set(input.value.trim()), 350); });
-      return h("div", { class: "field" }, h("label", { for: id, text: f.label }), input, help);
+      let control = input;
+      if (f.generate) {
+        const roll = h("button", { type: "button", class: "btn btn-quiet btn-sm", title: "Generate a name", "aria-label": "Generate a name" }, icon("refresh"));
+        roll.addEventListener("click", async () => {
+          roll.disabled = true;
+          try { const r = await api("GET", `/api/gen/${f.generate}`); if (r && r.value) { input.value = r.value; set(r.value); } }
+          catch (e) { /* leave the current value */ }
+          finally { roll.disabled = false; }
+        });
+        control = h("div", { class: "input-row" }, input, roll);
+      }
+      return h("div", { class: "field" }, h("label", { for: id, text: f.label }), control, help);
     }
     if (f.type === "password") {
       const input = h("input", { type: "password", id, value: values[f.key], autocomplete: "new-password", "aria-describedby": help ? `${id}-help` : false });

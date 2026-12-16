@@ -1,0 +1,15 @@
+galaxy_info:
+  role_name: homelab_ad_users
+  author: homelab
+  description: >-
+    Populates an Active Directory domain with a set of realistic domain user
+    accounts and a few department groups. Runs on the primary domain controller
+    after it's promoted. Ludus creates the domain and a Domain Admin but no
+    regular users, so this fills that gap. Idempotent and best-effort.
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Windows
+      versions:
+        - all
+dependencies: []

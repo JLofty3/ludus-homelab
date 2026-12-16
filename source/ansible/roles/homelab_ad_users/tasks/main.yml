@@ -1,0 +1,57 @@
+---
+# Create realistic domain users on the primary DC. Ludus promotes the domain and
+# makes a Domain Admin, but no ordinary users - this adds them so you have
+# something to hunt, phish, lock out, or escalate from. Best-effort: a hiccup on
+# one account never fails the range.
+- name: Create domain users and department groups
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'Stop'
+      Import-Module ActiveDirectory
+
+      $count    = [int]{{ ad_users_count }}
+      $password = ConvertTo-SecureString '{{ ad_users_password }}' -AsPlainText -Force
+      $depts    = ConvertFrom-Json '{{ ad_users_groups | to_json }}'
+      $domain   = Get-ADDomain
+      $usersDN  = "CN=Users," + $domain.DistinguishedName
+
+      $first = 'James','Mary','Robert','Patricia','John','Jennifer','Michael','Linda','David',
+               'Elizabeth','William','Barbara','Richard','Susan','Joseph','Jessica','Thomas',
+               'Karen','Charles','Nancy','Daniel','Lisa','Matthew','Betty','Anthony','Sandra'
+      $last  = 'Smith','Johnson','Williams','Brown','Jones','Garcia','Miller','Davis','Rodriguez',
+               'Martinez','Hernandez','Lopez','Gonzalez','Wilson','Anderson','Taylor','Moore',
+               'Jackson','Martin','Lee','Thompson','White','Harris','Clark','Lewis','Walker'
+
+      foreach ($d in $depts) {
+        if (-not (Get-ADGroup -Filter "Name -eq '$d'" -ErrorAction SilentlyContinue)) {
+          New-ADGroup -Name $d -GroupScope Global -Path $usersDN -ErrorAction SilentlyContinue
+        }
+      }
+
+      $made = 0
+      for ($i = 0; $i -lt $count; $i++) {
+        $f = $first[$i % $first.Count]
+        $l = $last[[math]::Floor($i / $first.Count) % $last.Count]
+        $sam = ("{0}.{1}" -f $f, $l).ToLower()
+        $try = $sam; $n = 0
+        while (Get-ADUser -Filter "SamAccountName -eq '$try'" -ErrorAction SilentlyContinue) {
+          $n++; $try = "$sam$n"
+        }
+        $sam = $try
+        try {
+          New-ADUser -Name ("{0} {1}" -f $f, $l) -GivenName $f -Surname $l `
+            -SamAccountName $sam -UserPrincipalName ("$sam@" + $domain.DNSRoot) `
+            -AccountPassword $password -Enabled $true -Path $usersDN -ErrorAction Stop
+          if ($depts.Count -gt 0) {
+            Add-ADGroupMember -Identity $depts[$i % $depts.Count] -Members $sam -ErrorAction SilentlyContinue
+          }
+          $made++
+        } catch { }
+      }
+      Write-Output "ad_users created: $made of $count"
+  register: ad_users_result
+  failed_when: false
+
+- name: Report how many users were created
+  ansible.builtin.debug:
+    msg: "{{ ad_users_result.output | default(['(ad_users role did not run)']) }}"

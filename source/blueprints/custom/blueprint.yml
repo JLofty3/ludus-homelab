@@ -1,0 +1,13 @@
+manifest_version: 1
+id: custom
+name: "Custom lab (build your own)"
+description: "Compose a network from parts: domain controllers, workstations, member servers, Linux boxes and Kali, with or without a domain and with real AD users. The builder generates the VM list from your choices."
+version: 1.0.0
+tags:
+  - custom
+  - active-directory
+  - windows
+  - linux
+  - homelab
+min_ludus_version: "2.0.0"
+config: range-config.yml

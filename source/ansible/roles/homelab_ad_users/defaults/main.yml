@@ -1,0 +1,15 @@
+---
+# How many domain users to create.
+ad_users_count: 15
+
+# The password every created user gets (meets the default AD complexity policy).
+# Fine for an isolated lab; change it if you like.
+ad_users_password: "Password123!"
+
+# Department groups the users are spread across (created if missing).
+ad_users_groups:
+  - IT
+  - HR
+  - Finance
+  - Sales
+  - Operations

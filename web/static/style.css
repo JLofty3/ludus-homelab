@@ -617,3 +617,8 @@ details[open] > summary::before { transform: rotate(90deg); }
 .tech-chip { border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; font-size: 0.82rem; background: var(--surface-2, var(--surface)); }
 .tech-chip code { font-size: 0.82rem; color: var(--accent, inherit); }
 .answer-key .cmd { font-size: 0.8rem; white-space: pre-wrap; word-break: break-all; color: var(--ink-2); }
+
+/* Text field with a generate/re-roll button (e.g. random domain name) */
+.input-row { display: flex; gap: 8px; align-items: stretch; }
+.input-row input { flex: 1; min-width: 0; }
+.input-row .btn { flex: none; }
