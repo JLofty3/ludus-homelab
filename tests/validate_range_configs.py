@@ -45,16 +45,32 @@ def blueprints():
 def check(label, cfg):
     global checks
     checks += 1
-    names, pairs = set(), set()
+    names, pairs, hostnames = set(), set(), {}
     present = {str(v.get("vm_name", "")) for v in core.vms(cfg)}
+    if not core.vms(cfg):
+        errors.append(f"{label}: config has no VMs (Ludus needs at least one)")
     for i, v in enumerate(core.vms(cfg)):
         nm = str(v.get("vm_name", ""))
+        # Required fields for every VM
+        for req in ("vm_name", "hostname", "template", "vlan", "ip_last_octet", "ram_gb", "cpus"):
+            if v.get(req) in (None, ""):
+                errors.append(f"{label} ludus.{i} {nm or '?'}: missing required field '{req}'")
         have = [k for k in ("windows", "linux", "macOS") if k in v]
         if len(have) != 1:
             errors.append(f"{label} ludus.{i} {nm}: must have exactly one OS block, has {have or 'NONE'}")
         if nm in names:
             errors.append(f"{label}: duplicate vm_name {nm}")
         names.add(nm)
+        if nm and not nm.startswith("{{ range_id }}-"):
+            errors.append(f"{label} {nm}: vm_name should start with '{{{{ range_id }}}}-'")
+        # Hostname: unique, and <=15 chars for Windows (NetBIOS limit)
+        host = str(v.get("hostname", ""))
+        if host:
+            if host.lower() in hostnames:
+                errors.append(f"{label}: duplicate hostname {host} ({nm} and {hostnames[host.lower()]})")
+            hostnames[host.lower()] = nm
+            if "windows" in v and len(host) > 15:
+                errors.append(f"{label} {nm}: Windows hostname {host!r} exceeds 15 chars (NetBIOS limit)")
         vlan, octet = v.get("vlan"), v.get("ip_last_octet")
         if not isinstance(octet, int) or not (1 <= octet <= 254):
             errors.append(f"{label} {nm}: bad ip_last_octet {octet!r}")
@@ -62,12 +78,26 @@ def check(label, cfg):
             if (vlan, octet) in pairs:
                 errors.append(f"{label} {nm}: duplicate ip {vlan}.{octet}")
             pairs.add((vlan, octet))
+        for fld in ("ram_gb", "cpus"):
+            if fld in v and (not isinstance(v[fld], int) or v[fld] <= 0):
+                errors.append(f"{label} {nm}: bad {fld}={v[fld]!r}")
+        rv = v.get("role_vars")
+        if rv is not None and not isinstance(rv, dict):
+            errors.append(f"{label} {nm}: role_vars must be a mapping, got {type(rv).__name__}")
+        # A domain member/DC must name its domain
+        dom = v.get("domain")
+        if isinstance(dom, dict) and not dom.get("fqdn"):
+            errors.append(f"{label} {nm}: domain block without an fqdn")
         for r in (v.get("roles") or []):
             if isinstance(r, dict):
+                if not r.get("name"):
+                    errors.append(f"{label} {nm}: role entry without a name")
                 for dep in (r.get("depends_on") or []):
                     tgt = str(dep.get("vm_name", ""))
                     if tgt and tgt not in present:
                         errors.append(f"{label} {nm}: depends_on points at missing VM {tgt}")
+            elif not isinstance(r, str):
+                errors.append(f"{label} {nm}: role entry is neither a string nor a mapping: {r!r}")
 
 
 def default_options(suffix, base):

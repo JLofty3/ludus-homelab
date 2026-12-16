@@ -443,7 +443,7 @@
       disabled: !!l.error,
       onclick: () => { if (l.blueprint !== B.blueprint) { selectLab(l); renderForm(form, plan); update(); } },
     }, h("span", { class: "title" }, labIcon(l), h("span", { text: l.title })), h("span", { class: "blurb", text: l.blurb }),
-    h("span", { class: "meta", text: l.error ? `Unavailable: ${l.error}` : `${plural(l.base_vms, "VM")} by default, about ${gb(l.base_ram)}` }));
+    h("span", { class: "meta", text: l.error ? `Unavailable: ${l.error}` : l.builder ? "Size depends on what you pick" : `${plural(l.base_vms, "VM")} by default, about ${gb(l.base_ram)}` }));
     const labList = state.catalog.labs.filter((l) => l.kind !== "service");
     const svcList = state.catalog.labs.filter((l) => l.kind === "service");
     const picker = h("div", { class: "labs-pick", role: "radiogroup", "aria-label": "What to build" },

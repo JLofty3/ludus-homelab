@@ -18,7 +18,7 @@ import tempfile
 
 import yaml
 
-VERSION = "1.20.1"
+VERSION = "1.20.2"
 LUDUS = os.environ.get("LUDUS_BIN", "ludus")
 KEY_FILES = [p for p in (os.environ.get("LAB_KEY_FILE"), "/root/.config/ludus-lab/env", "/etc/ludus-lab/env") if p]
 DEFAULT_ROUTER_TEMPLATE = "debian-13-x64-server-template"
@@ -1328,7 +1328,7 @@ KNOWN_LABS = [
     {"suffix": "/ad-basic", "title": "Basic Active Directory lab", "range_id": "ad",
      "blurb": "A domain controller, workstations, an optional member server and Kali. Pick the Windows versions.",
      "schema": schema_ad_basic, "apply": apply_ad_basic},
-    {"suffix": "/custom", "title": "Custom lab (build your own)", "range_id": "lab",
+    {"suffix": "/custom", "title": "Custom lab (build your own)", "range_id": "lab", "builder": True,
      "blurb": "Compose a network from parts: choose how many domain controllers, workstations, member "
               "servers and Linux boxes, run a domain or not, add real AD users and Kali. Want just a lone "
               "DC or a single workstation? Set the others to zero. Stack any add-ons on top.",
@@ -1378,6 +1378,7 @@ def lab_info(blueprint):
         "known": bool(lab),
         "kind": (lab.get("kind", "lab") if lab else "lab"),
         "single": bool(lab.get("single")) if lab else False,
+        "builder": bool(lab.get("builder")) if lab else False,
         "note": (lab.get("note") if lab else None),
         "range_id": base_id[:20],
     }

@@ -75,6 +75,7 @@ ACCOUNT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\\ -]{0,63}$")
 
 LANE_NAMES = {
     "/ad-basic": {10: "Domain network", 99: "Attacker"},
+    "/custom": {10: "LAN", 99: "Attacker"},
     "/goad": {10: "GOAD forests"},
     "/linux-net": {10: "DMZ", 20: "Internal", 30: "Management"},
 }
@@ -704,7 +705,10 @@ def compose(body):
     # from these options - not the raw blueprint, which is empty for the Custom
     # lab. This is what makes GHOSTS/BadBlood/etc. available once you've added a
     # DC or a Windows endpoint.
-    applied = core.applied_base(bp_id, base, options)
+    try:
+        applied = core.applied_base(bp_id, base, options)
+    except ValueError as exc:
+        raise ApiError(400, str(exc))   # e.g. Custom lab with nothing selected
     na = core.addon_applicability(applied)
     addons = [a for a in (body.get("addons") or []) if a in core.ADDON_KEYS and not na.get(a)]
     dfir_template = None
@@ -713,7 +717,10 @@ def compose(body):
         if dfir_template not in [t for _, t in core.OS_CATALOGS["windows_any"]]:
             raise ApiError(400, "DFIR workstation version: pick one of the listed versions.")
     profile = "lean" if body.get("ram_profile") == "lean" else "standard"
-    cfg, details = core.build_lab_config(bp_id, base, options, addons, dfir_template, profile)
+    try:
+        cfg, details = core.build_lab_config(bp_id, base, options, addons, dfir_template, profile)
+    except ValueError as exc:
+        raise ApiError(400, str(exc))
     return cfg, details, {"info": info, "addons": addons, "profile": profile, "addon_na": na}
 
 
