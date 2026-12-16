@@ -32,6 +32,22 @@
     create_home: false
     shell: /usr/sbin/nologin
 
+# CALDERA is cloned as root but then owned by the caldera service user, so on a
+# rebuild git (running as root) sees a repo it doesn't own and aborts with
+# "detected dubious ownership". Trust all repos on this throwaway lab VM so the
+# clone/update and its submodules work regardless of owner.
+- name: Trust git repositories on this VM
+  ansible.builtin.command:
+    argv:
+      - git
+      - config
+      - --system
+      - --replace-all
+      - safe.directory
+      - "*"
+  changed_when: false
+  become: true
+
 - name: Clone CALDERA (with its plugins)
   ansible.builtin.git:
     repo: https://github.com/mitre/caldera.git
@@ -85,11 +101,11 @@
     - not caldera_emu.stat.exists
 
 - name: Own the emu plugin
-  ansible.builtin.file:
-    path: "{{ caldera_install_dir }}/plugins/emu"
-    owner: "{{ caldera_user }}"
-    group: "{{ caldera_user }}"
-    recurse: true
+  # chown -R rather than the file module's recurse, same reason as the install
+  # tree: avoid following any symlink into a loop.
+  ansible.builtin.command:
+    cmd: "chown -R {{ caldera_user }}:{{ caldera_user }} {{ caldera_install_dir }}/plugins/emu"
+  changed_when: false
   failed_when: false
   when: caldera_enable_emu | bool
 
@@ -124,6 +140,10 @@
   become: true
   become_user: "{{ caldera_user }}"
   when: caldera_build_ui | bool and caldera_magma.stat.exists
+  register: caldera_magma_build
+  until: caldera_magma_build.rc == 0
+  retries: 2
+  delay: 15
   changed_when: true
 
 - name: Install the systemd service
