@@ -18,7 +18,7 @@ import tempfile
 
 import yaml
 
-VERSION = "1.20.4"
+VERSION = "1.20.5"
 LUDUS = os.environ.get("LUDUS_BIN", "ludus")
 KEY_FILES = [p for p in (os.environ.get("LAB_KEY_FILE"), "/root/.config/ludus-lab/env", "/etc/ludus-lab/env") if p]
 DEFAULT_ROUTER_TEMPLATE = "debian-13-x64-server-template"
@@ -809,15 +809,20 @@ def apply_custom(cfg, o):
     machines = []
     dc_count = o["domain_controllers"]
     fqdn = (o.get("domain") or themed_domain()).lower()
+    # LAN hosts are numbered sequentially from .10 with no gaps: DCs, then
+    # workstations, then member servers, then Linux. (Kali lives on its own VLAN,
+    # and the add-on tool servers get their own subnet - both untouched here.)
+    octet = 10
 
     dcs = []
     for i in range(1, dc_count + 1):
         dc = {
             "vm_name": "{{ range_id }}-dc%02d" % i, "hostname": "DC%02d" % i,
-            "template": o["dc_template"], "vlan": CUSTOM_LAN_VLAN, "ip_last_octet": 10 + (i - 1),
+            "template": o["dc_template"], "vlan": CUSTOM_LAN_VLAN, "ip_last_octet": octet,
             "ram_gb": 6, "cpus": 2, "windows": {"sysprep": False},
             "domain": {"fqdn": fqdn, "role": "primary-dc" if i == 1 else "alt-dc"},
         }
+        octet += 1
         machines.append(dc)
         dcs.append(dc)
     if dc_count and "win2025" in o["dc_template"]:
@@ -828,16 +833,6 @@ def apply_custom(cfg, o):
     if dcs and o.get("ad_users", 0) > 0:
         add_role(dcs[0], "homelab.homelab_ad_users", None, {"ad_users_count": o["ad_users"]})
 
-    for i in range(1, o["member_servers"] + 1):
-        srv = {
-            "vm_name": "{{ range_id }}-srv%02d" % i, "hostname": "SRV%02d" % i,
-            "template": o["server_template"], "vlan": CUSTOM_LAN_VLAN, "ip_last_octet": 12 + (i - 1),
-            "ram_gb": 4, "cpus": 2, "windows": {"sysprep": True},
-        }
-        if dc_count:
-            srv["domain"] = {"fqdn": fqdn, "role": "member"}
-        machines.append(srv)
-
     for i in range(1, o["workstations"] + 1):
         win = {"sysprep": True}
         if o.get("office"):
@@ -845,19 +840,32 @@ def apply_custom(cfg, o):
             win["office_arch"] = "64bit"
         ws = {
             "vm_name": "{{ range_id }}-ws%02d" % i, "hostname": "WS%02d" % i,
-            "template": o["ws_template"], "vlan": CUSTOM_LAN_VLAN, "ip_last_octet": 20 + (i - 1),
+            "template": o["ws_template"], "vlan": CUSTOM_LAN_VLAN, "ip_last_octet": octet,
             "ram_gb": 6, "cpus": 2, "windows": win,
         }
+        octet += 1
         if dc_count:
             ws["domain"] = {"fqdn": fqdn, "role": "member"}
         machines.append(ws)
 
+    for i in range(1, o["member_servers"] + 1):
+        srv = {
+            "vm_name": "{{ range_id }}-srv%02d" % i, "hostname": "SRV%02d" % i,
+            "template": o["server_template"], "vlan": CUSTOM_LAN_VLAN, "ip_last_octet": octet,
+            "ram_gb": 4, "cpus": 2, "windows": {"sysprep": True},
+        }
+        octet += 1
+        if dc_count:
+            srv["domain"] = {"fqdn": fqdn, "role": "member"}
+        machines.append(srv)
+
     for i in range(1, o["linux_servers"] + 1):
         machines.append({
             "vm_name": "{{ range_id }}-lin%02d" % i, "hostname": "lin%02d" % i,
-            "template": o["linux_template"], "vlan": CUSTOM_LAN_VLAN, "ip_last_octet": 30 + (i - 1),
+            "template": o["linux_template"], "vlan": CUSTOM_LAN_VLAN, "ip_last_octet": octet,
             "ram_gb": 4, "cpus": 2, "linux": True,
         })
+        octet += 1
 
     if o.get("kali", True):
         machines.append({
