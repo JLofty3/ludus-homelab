@@ -223,6 +223,20 @@ for entry in "${VENDORED_ROLES[@]}"; do
   # config at build time ("the role 'ludus_ghosts_server' does not exist").
   meta="$APP_DIR/source/ansible/roles/$role_name/meta/main.yml"
   [[ -f "$meta" ]] && sed -i -E 's/^([[:space:]]*author:).*/\1 homelab/' "$meta"
+  # The GHOSTS role's compose includes a "shadows" service that pulls
+  # dustinupdyke/ghosts-shadows:latest - an image that's unavailable on Docker Hub
+  # (pull access denied), which aborts `docker compose pull` for the whole stack.
+  # It's the optional LLM content generator (a 3.4GB image needing heavy local
+  # inference) and nothing else in the stack depends on it, so strip just that one
+  # service from the vendored compose. The rest of GHOSTS deploys normally.
+  if [[ "$role_name" == "ludus_ghosts_server" ]]; then
+    compose="$APP_DIR/source/ansible/roles/$role_name/templates/docker-compose.yml.j2"
+    if [[ -f "$compose" ]] && python3 -I "$HERE/scripts/strip_ghosts_shadows.py" "$compose"; then
+      ok "Trimmed the unavailable GHOSTS 'shadows' service from the compose"
+    else
+      warn "Couldn't trim the GHOSTS 'shadows' service; GHOSTS may fail to pull it"
+    fi
+  fi
 done
 
 if ludus source list --json 2>/dev/null | grep -qE "\"sourceID\": *\"$SOURCE_ID\""; then
