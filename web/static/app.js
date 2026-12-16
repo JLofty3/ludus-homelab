@@ -861,6 +861,31 @@
     let lab = null;
     let toolbarFor = "";
     let statsStarted = false;
+    let prevState = null;       // last seen lab.state, to catch the moment a build finishes
+    let notifyAsked = false;    // only prompt for browser-notification permission once
+    const baseTitle = document.title;
+
+    // Alert when a build we're watching finishes, so you don't have to babysit the
+    // page. Three signals, because any one alone can be missed: an in-page toast, a
+    // browser/OS notification (reaches you even if this tab is in the background),
+    // and a tab-title marker that stays until you focus the tab again.
+    const announceDone = (kind) => {
+      const map = {
+        ok:      { title: "Lab build complete", msg: `Lab "${id}" finished building — all VMs are up.`, bad: false, mark: "\u2713 " },
+        fail:    { title: "Lab build failed", msg: `Lab "${id}" build failed — open "Show build errors" for details.`, bad: true, mark: "\u26a0 " },
+        stopped: { title: "Lab build stopped", msg: `Lab "${id}" build was stopped.`, bad: false, mark: "" },
+      };
+      const m = map[kind];
+      if (!m) return;
+      toast(m.msg, m.bad ? "bad" : "");
+      if (m.mark) {
+        document.title = m.mark + id;
+        window.addEventListener("focus", () => { document.title = baseTitle; }, { once: true });
+      }
+      if (kind !== "stopped" && "Notification" in window && Notification.permission === "granted") {
+        try { new Notification(m.title, { body: m.msg, tag: "lab-" + id }); } catch (e) { /* notifications are best-effort */ }
+      }
+    };
 
     const loadLog = async () => {
       try {
@@ -881,6 +906,19 @@
     const draw = async () => {
       try { lab = await api("GET", `/api/labs/${enc}`); }
       catch (e) { head.replaceChildren(h("div", { class: "notice bad", text: e.message })); return; }
+
+      // Build-completion notice: fire once when the state leaves DEPLOYING.
+      if (prevState === "DEPLOYING" && lab.state !== "DEPLOYING") {
+        announceDone(lab.state === "SUCCESS" ? "ok" : lab.state === "ERROR" ? "fail" : "stopped");
+      }
+      // While a build runs, line up notification permission so the finish alert
+      // can reach you even if you've switched to another tab or app.
+      if (lab.state === "DEPLOYING" && !notifyAsked && "Notification" in window && Notification.permission === "default") {
+        notifyAsked = true;
+        Notification.requestPermission().catch(() => {});
+      }
+      prevState = lab.state;
+
       head.replaceChildren(
         h("div", {}, h("h2", {}, lab.id, lab.name ? h("span", { class: "name", text: lab.name }) : null),
           h("p", { class: "muted small", text: `Network 10.${lab.number}.0.0/16. Last built ${when(lab.last)}.${lab.testing ? " Testing mode is on." : ""}` })),
