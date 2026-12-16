@@ -13,6 +13,7 @@
       - build-essential
       - golang-go          # lets CALDERA compile the Sandcat agent on download
       - zlib1g             # emu plugin's encrypted-payload helper (pyminizip) needs it
+      - acl                # setfacl, so Ansible can become the unprivileged caldera user
     state: present
     update_cache: true
 
