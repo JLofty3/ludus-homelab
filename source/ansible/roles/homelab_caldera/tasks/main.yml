@@ -43,11 +43,13 @@
   become: true
 
 - name: Own the install tree
-  ansible.builtin.file:
-    path: "{{ caldera_install_dir }}"
-    owner: "{{ caldera_user }}"
-    group: "{{ caldera_user }}"
-    recurse: true
+  # Use chown -R, not the file module's recurse: CALDERA's debrief plugin ships a
+  # circular symlink (plugins/debrief/tests/stubs/plugins -> ...) that the file
+  # module follows until the path is too long ("File name too long"). chown -R
+  # changes a symlink itself without descending into it, so it skips the loop.
+  ansible.builtin.command:
+    cmd: "chown -R {{ caldera_user }}:{{ caldera_user }} {{ caldera_install_dir }}"
+  changed_when: false
 
 - name: Create a Python virtualenv and install requirements
   ansible.builtin.pip:

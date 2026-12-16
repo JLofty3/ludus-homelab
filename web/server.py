@@ -856,13 +856,19 @@ def lab_detail(lab_id):
     if cfg:
         for v in core.vms(cfg):
             by_name[str(v.get("vm_name", "")).replace("{{ range_id }}", lab_id)] = v
-    machines = []
+    # Ludus' range list can report the same VM more than once while a deploy is in
+    # flight, which showed up as duplicate rows that flickered in and out. Key by
+    # name so each VM appears exactly once (last mention wins - the freshest).
+    by_vm = {}
     for v in r.get("VMs") or []:
-        cv = by_name.get(v.get("name"))
+        name = v.get("name")
+        if not name:
+            continue
+        cv = by_name.get(name)
         template = cv.get("template") if cv else None
         router = bool(v.get("isRouter"))
-        machines.append({
-            "name": v.get("name"), "ip": v.get("ip") or "", "on": bool(v.get("poweredOn")),
+        by_vm[name] = {
+            "name": name, "ip": v.get("ip") or "", "on": bool(v.get("poweredOn")),
             "router": router, "id": v.get("proxmoxID"),
             "os": "Router" if router else (core.os_label(template) if template else ""),
             "family": "" if router else (core.os_family(template) if template else ""),
@@ -870,7 +876,8 @@ def lab_detail(lab_id):
             "is_dc": bool(cv and core.is_dc(cv)),
             "domain": (cv.get("domain") or {}).get("fqdn") if cv else None,
             "can_reset": pve_enabled() and not router and v.get("proxmoxID") is not None,
-        })
+        }
+    machines = list(by_vm.values())
     tools = core.tool_logins(cfg, number) if cfg else []
     return {"id": r.get("rangeID", lab_id), "name": r.get("name") or "", "number": number,
             "state": state, "state_label": STATE_WORDS.get(state, state.title()),
