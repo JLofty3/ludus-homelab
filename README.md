@@ -706,6 +706,7 @@ alongside it. The catalogue appears there as blueprints.
   `root`. After five wrong tries, wait 10 minutes.
 - **"template not found or not built"** - the templates are still building. Check the **Templates** page.
 - **A lab deploy failed** - on the lab's page, **Show build errors**, then **Rebuild**. Re-running is safe: Ludus re-applies the config and skips anything already done.
+- **The build fails on the router installing AdGuard Home** (`curl: (56) ... unexpected eof while reading` downloading from `static.adtidy.org`) - every Ludus range's router runs AdGuard Home for DNS, and this is just that download getting cut off, not a problem with your lab. It's almost always a transient network hiccup: **Show build errors → Rebuild** and it usually goes through. If it keeps failing, check the node itself can fetch it - `curl -I https://static.adtidy.org/adguardhome/release/AdGuardHome_linux_amd64.tar.gz` from the Proxmox node - and if your uplink is PPPoE or a VPN with a reduced MTU, large TLS downloads can stall mid-stream (see <https://docs.ludus.cloud/docs/troubleshooting/network>).
 - **VMs get no IP / no internet** - see <https://docs.ludus.cloud/docs/troubleshooting/network>.
 - **The launcher says it can't find an API key** - re-run `./setup.sh`.
 - **The Kali template won't build / its ISO fails to download** - Kali only keeps the latest release on its
