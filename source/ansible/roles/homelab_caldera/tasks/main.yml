@@ -109,14 +109,29 @@
       ansible.builtin.command: swapon /swapfile
       changed_when: false
 
-- name: Create a Python virtualenv and install requirements
-  ansible.builtin.pip:
-    requirements: "{{ caldera_install_dir }}/requirements.txt"
-    virtualenv: "{{ caldera_install_dir }}/venv"
-    virtualenv_command: python3 -m venv
-    extra_args: --no-cache-dir      # lighter on memory and disk during the build
+# The pip install itself works fine (confirmed by running it by hand on the VM),
+# but driving it through a single long-lived Ansible task with become_user over
+# SSH was dying with "Shared connection closed" and empty output - the SSH channel
+# being torn down mid-task on the longest step in the role, not an error from pip.
+# Two changes make it reliable:
+#   * run it as root (no become_user) and chown the venv to the service account
+#     afterwards - CALDERA only needs to *own* the venv at runtime, not build it;
+#   * run the install async with polling, so the long step doesn't hold one SSH
+#     channel open the entire time (Ansible launches it, then polls for the result).
+- name: Create the CALDERA virtualenv
+  ansible.builtin.command:
+    cmd: "python3 -m venv {{ caldera_install_dir }}/venv"
+    creates: "{{ caldera_install_dir }}/venv/bin/pip"
   become: true
-  become_user: "{{ caldera_user }}"
+
+- name: Install CALDERA's Python requirements
+  ansible.builtin.command:
+    cmd: "{{ caldera_install_dir }}/venv/bin/pip install --no-cache-dir -r {{ caldera_install_dir }}/requirements.txt"
+  become: true
+  async: 1800        # let it run up to 30 min detached from the SSH channel
+  poll: 15           # check every 15s instead of holding the connection open
+  register: caldera_pip
+  changed_when: "'Successfully installed' in (caldera_pip.stdout | default(''))"
 
 # --- Emu plugin: MITRE CTID Adversary Emulation Library (named-APT profiles) --
 # CALDERA's recursive clone already vendors the emu plugin; we install its
@@ -153,12 +168,13 @@
   when: caldera_enable_emu | bool
 
 - name: Install the emu plugin's Python requirements
-  ansible.builtin.pip:
-    requirements: "{{ caldera_install_dir }}/plugins/emu/requirements.txt"
-    virtualenv: "{{ caldera_install_dir }}/venv"
-    extra_args: --no-cache-dir
+  ansible.builtin.command:
+    cmd: "{{ caldera_install_dir }}/venv/bin/pip install --no-cache-dir -r {{ caldera_install_dir }}/plugins/emu/requirements.txt"
   become: true
-  become_user: "{{ caldera_user }}"
+  async: 900
+  poll: 15
+  register: caldera_emu_pip
+  changed_when: "'Successfully installed' in (caldera_emu_pip.stdout | default(''))"
   failed_when: false
   when: caldera_enable_emu | bool
 
@@ -177,18 +193,32 @@
     path: "{{ caldera_install_dir }}/plugins/magma/package.json"
   register: caldera_magma
 
+# Build as root (not become_user) and async, same reasoning as the pip install:
+# a single long-lived become_user task over SSH was dropping the connection, and
+# npm install + build is the longest step of all. --unsafe-perm stops npm from
+# dropping privileges for lifecycle scripts when it runs as root. The whole tree
+# is handed back to the caldera service account by the next task.
 - name: Build the web UI
   ansible.builtin.shell:
-    cmd: npm install && npm run build
+    cmd: npm install --unsafe-perm && npm run build
     chdir: "{{ caldera_install_dir }}/plugins/magma"
   become: true
-  become_user: "{{ caldera_user }}"
   when: caldera_build_ui | bool and caldera_magma.stat.exists
   register: caldera_magma_build
+  async: 1800
+  poll: 15
   until: caldera_magma_build.rc == 0
   retries: 2
   delay: 15
   changed_when: true
+
+# Everything above built the tree as root; hand the whole install (venv, plugins,
+# the built UI) to the caldera service account in one shot before the service runs.
+- name: Hand the install tree to the caldera service account
+  ansible.builtin.command:
+    cmd: "chown -R {{ caldera_user }}:{{ caldera_user }} {{ caldera_install_dir }}"
+  changed_when: false
+  become: true
 
 - name: Install the systemd service
   ansible.builtin.template:
