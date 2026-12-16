@@ -43,16 +43,31 @@
         filename: nodesource
         state: present
 
-    - name: Remove Debian's separate npm package (NodeSource nodejs bundles npm)
+    - name: Remove Debian's nodejs/npm so the NodeSource build takes over
+      # Ludus "Rebuild" re-runs on the existing VM, so a prior attempt can leave
+      # Debian's nodejs 18 installed. apt state=present would NOT upgrade it (any
+      # version satisfies "present"), leaving Node 18 - and with the separate npm
+      # package removed, npm vanishes entirely ("npm: not found"). Purge both
+      # first so the next install pulls NodeSource's package cleanly.
       ansible.builtin.apt:
-        name: npm
+        name:
+          - nodejs
+          - npm
         state: absent
+        purge: true
 
-    - name: Install Node.js from NodeSource
+    - name: Install Node.js from NodeSource (its package bundles a matching npm)
       ansible.builtin.apt:
         name: nodejs
         state: present
         update_cache: true
+
+    - name: Confirm Node.js and npm are installed
+      ansible.builtin.command: "{{ item }} --version"
+      loop:
+        - node
+        - npm
+      changed_when: false
 
 - name: Create the CALDERA service account
   ansible.builtin.user:
