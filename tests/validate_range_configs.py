@@ -26,6 +26,10 @@ sys.path.insert(0, os.path.join(ROOT, "lib"))
 import labcore as core  # noqa: E402
 
 PASSWORD = "Sup3rSecret!"
+# Vendored (git) roles register under the homelab namespace, so a config must
+# never reference them bare - that's the "role does not exist" build failure.
+VENDORED_BARE = {"ludus_velociraptor_server", "ludus_velociraptor_client",
+                 "ludus_ghosts_server", "ludus_ghosts_client", "ludus_badblood"}
 ADDON_SINGLES = list(core.ADDON_KEYS)   # every add-on, so new ones are covered automatically
 ADDON_COMBOS = [["caldera", "atomic"], ["elastic", "sysmon"],
                 ["velociraptor", "arkime"], ["caldera", "atomic", "velociraptor", "elastic"]]
@@ -89,10 +93,17 @@ def check(label, cfg):
         if isinstance(dom, dict) and not dom.get("fqdn"):
             errors.append(f"{label} {nm}: domain block without an fqdn")
         for r in (v.get("roles") or []):
+            rname = r if isinstance(r, str) else (r.get("name") if isinstance(r, dict) else None)
+            if rname in VENDORED_BARE:
+                errors.append(f"{label} {nm}: role '{rname}' is referenced bare - vendored roles register "
+                              f"under the homelab namespace, so use 'homelab.{rname}' or Ludus rejects the build")
             if isinstance(r, dict):
                 if not r.get("name"):
                     errors.append(f"{label} {nm}: role entry without a name")
                 for dep in (r.get("depends_on") or []):
+                    if dep.get("role") in VENDORED_BARE:
+                        errors.append(f"{label} {nm}: depends_on role '{dep.get('role')}' is bare - "
+                                      f"use 'homelab.{dep.get('role')}'")
                     tgt = str(dep.get("vm_name", ""))
                     if tgt and tgt not in present:
                         errors.append(f"{label} {nm}: depends_on points at missing VM {tgt}")

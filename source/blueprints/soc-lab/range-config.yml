@@ -28,7 +28,7 @@ ludus:
       - security_tools
     roles:
       - badsectorlabs.ludus_elastic_container
-      - ludus_velociraptor_server
+      - homelab.ludus_velociraptor_server
     role_vars:
       ludus_elastic_password: elasticpassword
       velociraptor_admin_user: admin

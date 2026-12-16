@@ -215,6 +215,14 @@ for entry in "${VENDORED_ROLES[@]}"; do
   fi
   rm -rf "$APP_DIR/source/ansible/roles/$role_name"
   cp -r "$cache" "$APP_DIR/source/ansible/roles/$role_name"
+  # Ludus namespaces a source's roles by their meta author (that's why the local
+  # roles register as homelab.homelab_x). These upstream roles ship their own
+  # authors (fmurer, frack113, @curi0usJack, ...), so register them under the
+  # homelab namespace too - then the blueprints reference them consistently as
+  # homelab.<role_name>. A bare reference can't resolve and Ludus rejects the
+  # config at build time ("the role 'ludus_ghosts_server' does not exist").
+  meta="$APP_DIR/source/ansible/roles/$role_name/meta/main.yml"
+  [[ -f "$meta" ]] && sed -i -E 's/^([[:space:]]*author:).*/\1 homelab/' "$meta"
 done
 
 if ludus source list --json 2>/dev/null | grep -qE "\"sourceID\": *\"$SOURCE_ID\""; then

@@ -18,7 +18,7 @@ import tempfile
 
 import yaml
 
-VERSION = "1.20.2"
+VERSION = "1.20.3"
 LUDUS = os.environ.get("LUDUS_BIN", "ludus")
 KEY_FILES = [p for p in (os.environ.get("LAB_KEY_FILE"), "/root/.config/ludus-lab/env", "/etc/ludus-lab/env") if p]
 DEFAULT_ROUTER_TEMPLATE = "debian-13-x64-server-template"
@@ -978,7 +978,7 @@ SOC_ENGINES = [
     ("both", "Both", "Elastic and Velociraptor on the SOC server"),
 ]
 _SOC_ELASTIC_ROLE = "badsectorlabs.ludus_elastic_container"
-_SOC_VELO_ROLE = "ludus_velociraptor_server"
+_SOC_VELO_ROLE = "homelab.ludus_velociraptor_server"
 
 
 def _soc_parts(cfg):
@@ -1579,7 +1579,7 @@ def apply_addons(cfg, keys, dfir_template=None):
 
     if "velociraptor" in keys:
         server = tool_server("velociraptor", "debian-12-x64-server-template", vlan, 12, 4, 2,
-                             "ludus_velociraptor_server",
+                             "homelab.ludus_velociraptor_server",
                              {"velociraptor_admin_user": "admin", "velociraptor_admin_password": VELOCIRAPTOR_PASSWORD},
                              packages=["python3-pexpect"])
         # Pull the community artifact exchange onto the Velociraptor server.
@@ -1589,7 +1589,7 @@ def apply_addons(cfg, keys, dfir_template=None):
         skipped = []
         for vm in endpoints:
             if os_family(vm.get("template")) in ("windows", "debian"):
-                add_role(vm, "ludus_velociraptor_client", (server["vm_name"], "ludus_velociraptor_server"))
+                add_role(vm, "homelab.ludus_velociraptor_client", (server["vm_name"], "homelab.ludus_velociraptor_server"))
             else:
                 skipped.append(str(vm.get("hostname")))
         if skipped:
@@ -1660,20 +1660,20 @@ def apply_addons(cfg, keys, dfir_template=None):
 
     if "ghosts" in keys and windows_endpoints(cfg):
         server = tool_server("ghosts", "ubuntu-24.04-x64-server-template", vlan, 13, 6, 4,
-                             "ludus_ghosts_server", {})
+                             "homelab.ludus_ghosts_server", {})
         new_vms.append(server)
         ports += ["5000"]   # Windows clients report activity to the GHOSTS API
         for vm in endpoints:
             # Simulated users belong on workstations and member servers, not domain controllers.
             if os_family(vm.get("template")) == "windows" and not is_dc(vm):
                 # The client auto-discovers the server VM by its role, like the Elastic agent.
-                add_role(vm, "ludus_ghosts_client",
-                         (server["vm_name"], "ludus_ghosts_server"))
+                add_role(vm, "homelab.ludus_ghosts_client",
+                         (server["vm_name"], "homelab.ludus_ghosts_server"))
 
     if "badblood" in keys:
         for dc in primary_dcs(cfg):
             # BadBlood runs last on the DC: it clones from GitHub and adds thousands of AD objects.
-            add_role(dc, "ludus_badblood")
+            add_role(dc, "homelab.ludus_badblood")
 
     if "ad_users" in keys:
         # A controllable set of real domain users (the role's default count) on the DC.
@@ -1895,9 +1895,12 @@ def missing_roles(cfg):
         rows = ludus_json("ansible", "role", "list") or []
     except LudusError:
         return []
-    # Ludus lists a source's roles under its namespace ("homelab.homelab_minecraft"),
-    # while blueprints reference the bare role name ("homelab_minecraft"). Accept
-    # either form, so an installed namespaced role satisfies a bare requirement.
+    # Ludus lists a source's roles under their namespace ("homelab.homelab_minecraft"),
+    # and our configs reference them the same way. Also index the bare role_name of
+    # each installed role as a safety net, so a reference that happens to drop the
+    # namespace still resolves here. (Configs should always be namespaced - vendored
+    # roles register as homelab.<name>, never bare - and the config validator
+    # enforces that; this just avoids a false "missing" if one slips through.)
     installed = set()
     for r in rows:
         name = r.get("name")
