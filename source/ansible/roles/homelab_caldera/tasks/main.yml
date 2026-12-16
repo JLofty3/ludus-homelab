@@ -68,11 +68,53 @@
     cmd: "chown -R {{ caldera_user }}:{{ caldera_user }} {{ caldera_install_dir }}"
   changed_when: false
 
+# CALDERA's pip install (and the magma UI build) are memory-hungry. On a VM with
+# only a few GB of RAM the kernel OOM-killer kills pip mid-install; Ansible then
+# reports "Shared connection closed" with empty stdout and rc 1 - which looks
+# like a mysterious module failure but is really out-of-memory. Add a swapfile
+# first so the build has headroom regardless of the VM's RAM profile. Idempotent:
+# skipped entirely when swap is already active.
+- name: Check whether swap is already active
+  ansible.builtin.command: swapon --show --noheadings
+  register: caldera_swap_active
+  changed_when: false
+  failed_when: false
+  become: true
+
+- name: Provide swap space for the memory-hungry build
+  when:
+    - (caldera_swap_gb | int) > 0
+    - caldera_swap_active.stdout | trim | length == 0
+  become: true
+  block:
+    - name: Allocate the swapfile
+      # dd (not fallocate): a fallocate'd file can have holes that mkswap rejects
+      # on some filesystems; dd writes a dense file mkswap always accepts.
+      ansible.builtin.command:
+        cmd: "dd if=/dev/zero of=/swapfile bs=1M count={{ (caldera_swap_gb | int) * 1024 }}"
+        creates: /swapfile
+
+    - name: Secure the swapfile
+      ansible.builtin.file:
+        path: /swapfile
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Format the swapfile
+      ansible.builtin.command: mkswap /swapfile
+      changed_when: false
+
+    - name: Enable the swapfile
+      ansible.builtin.command: swapon /swapfile
+      changed_when: false
+
 - name: Create a Python virtualenv and install requirements
   ansible.builtin.pip:
     requirements: "{{ caldera_install_dir }}/requirements.txt"
     virtualenv: "{{ caldera_install_dir }}/venv"
     virtualenv_command: python3 -m venv
+    extra_args: --no-cache-dir      # lighter on memory and disk during the build
   become: true
   become_user: "{{ caldera_user }}"
 
@@ -114,6 +156,7 @@
   ansible.builtin.pip:
     requirements: "{{ caldera_install_dir }}/plugins/emu/requirements.txt"
     virtualenv: "{{ caldera_install_dir }}/venv"
+    extra_args: --no-cache-dir
   become: true
   become_user: "{{ caldera_user }}"
   failed_when: false

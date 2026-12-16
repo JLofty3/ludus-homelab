@@ -25,3 +25,11 @@ caldera_port: 8888
 # automatically with no node-side setup. It's the standard CALDERA lab default -
 # keep the range private.
 caldera_api_key: ADMIN123
+
+# Swapfile (GB) to add before the pip install and UI build. These steps are
+# memory-hungry; on a VM with only a few GB of RAM the kernel OOM-killer kills
+# pip mid-install, which Ansible reports as "Shared connection closed" with empty
+# output and rc 1. A few GB of swap gives the build headroom without demanding
+# more physical RAM from the node. Set to 0 to disable (e.g. if the VM already
+# has plenty of RAM or its disk is tight).
+caldera_swap_gb: 4
