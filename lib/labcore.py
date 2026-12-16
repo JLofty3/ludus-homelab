@@ -18,7 +18,7 @@ import tempfile
 
 import yaml
 
-VERSION = "1.21.3"
+VERSION = "1.21.4"
 LUDUS = os.environ.get("LUDUS_BIN", "ludus")
 KEY_FILES = [p for p in (os.environ.get("LAB_KEY_FILE"), "/root/.config/ludus-lab/env", "/etc/ludus-lab/env") if p]
 DEFAULT_ROUTER_TEMPLATE = "debian-13-x64-server-template"
@@ -1517,7 +1517,7 @@ TOOL_ACCESS = [
     ("homelab_iis_agents", "Staged agents (IIS)", "http://{ip}/agents/",
      lambda rv: ("", "(no login)")),
     ("homelab_caldera", "CALDERA (adversary emulation)", "https://{ip}:8888",
-     lambda rv: ("red", "(see the deploy log)")),
+     lambda rv: ("red", "admin")),   # --insecure uses conf/default.yml: red/admin (API key is caldera_api_key)
     ("ludus_ghosts_server", "GHOSTS UI", "http://{ip}:8080",
      lambda rv: ("", "(no login)")),
     ("ludus_ghosts_server", "GHOSTS Grafana", "http://{ip}:3000",
