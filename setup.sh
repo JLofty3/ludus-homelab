@@ -227,7 +227,13 @@ done
 
 if ludus source list --json 2>/dev/null | grep -qE "\"sourceID\": *\"$SOURCE_ID\""; then
   lud source update "$SOURCE_ID" -d "$APP_DIR/source" --global
-  lud source add "$SOURCE_ID" --all --global
+  # --force so updated role *code* actually overwrites what's installed. Without
+  # it, Ludus keeps a role whose name hasn't changed (e.g. homelab_caldera) at its
+  # old task file, so fixes to that role silently never reach a deploy - the web
+  # app updates but range builds run stale role code. Fall back for older Ludus
+  # builds that don't accept --force on 'source add'.
+  ludus source add "$SOURCE_ID" --all --global --force >/dev/null 2>&1 \
+    || lud source add "$SOURCE_ID" --all --global
 else
   lud source add -d "$APP_DIR/source" --id "$SOURCE_ID" --all --global
 fi
