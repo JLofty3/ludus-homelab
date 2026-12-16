@@ -11,6 +11,11 @@ caldera_user: caldera
 # headless, API-only server.
 caldera_build_ui: true
 
+# Node.js major version to install from NodeSource for the UI build. CALDERA's
+# magma UI uses Vite 7, which needs Node >= 20.19 / 22.12; Debian's own nodejs is
+# 18, too old. 22 is the current LTS and satisfies that requirement.
+caldera_node_major: 22
+
 # Enable the emu plugin (MITRE CTID Adversary Emulation Library) so real
 # named-APT profiles - APT29, FIN6, menuPass, and so on - are available to run,
 # instead of only CALDERA's capability-themed built-ins. Turn off for a lighter,

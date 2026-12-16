@@ -17,13 +17,42 @@
     state: present
     update_cache: true
 
-- name: Install Node.js and npm (for the web UI build)
-  ansible.builtin.apt:
-    name:
-      - nodejs
-      - npm
-    state: present
+# CALDERA's magma web UI builds with Vite 7, which is ESM-only and needs
+# Node.js >= 20.19 / 22.12. Debian's own "nodejs" package is 18, too old - the
+# build dies with ERR_REQUIRE_ESM loading vite.config.js. Install a current
+# Node.js from NodeSource (its package bundles a matching npm) instead.
+- name: Install a modern Node.js for the web UI build
   when: caldera_build_ui | bool
+  become: true
+  block:
+    - name: Create the apt keyrings directory
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+
+    - name: Add the NodeSource signing key
+      ansible.builtin.get_url:
+        url: https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key
+        dest: /etc/apt/keyrings/nodesource.asc
+        mode: "0644"
+
+    - name: Add the NodeSource apt repository
+      ansible.builtin.apt_repository:
+        repo: "deb [signed-by=/etc/apt/keyrings/nodesource.asc] https://deb.nodesource.com/node_{{ caldera_node_major }}.x nodistro main"
+        filename: nodesource
+        state: present
+
+    - name: Remove Debian's separate npm package (NodeSource nodejs bundles npm)
+      ansible.builtin.apt:
+        name: npm
+        state: absent
+
+    - name: Install Node.js from NodeSource
+      ansible.builtin.apt:
+        name: nodejs
+        state: present
+        update_cache: true
 
 - name: Create the CALDERA service account
   ansible.builtin.user:
