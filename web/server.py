@@ -18,6 +18,7 @@ Settings come from environment variables:
 
 import hashlib
 import http.server
+import io
 import json
 import mimetypes
 import os
@@ -31,6 +32,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from collections import defaultdict, deque
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -1123,6 +1125,49 @@ def start_templates(body):
     return {"message": message}
 
 
+# Display settings forced into every generated .rdp so sessions open at a sensible
+# size and track the window crisply, instead of Ludus's small fixed resolution.
+_RDP_DISPLAY = {
+    "screen mode id:i": "2",       # full screen
+    "dynamic resolution:i": "1",   # the remote desktop follows the client resolution (crisp)
+    "smart sizing:i": "1",         # fall back to scaling when shown in a smaller window
+}
+
+
+def _tune_rdp(text):
+    """Rewrite one .rdp body with our display settings (replace if present, else add)."""
+    seen, out = set(), []
+    for line in text.splitlines():
+        prefix = line.rsplit(":", 1)[0] if line.count(":") >= 2 else None
+        if prefix in _RDP_DISPLAY:
+            out.append(f"{prefix}:{_RDP_DISPLAY[prefix]}")
+            seen.add(prefix)
+        else:
+            out.append(line)
+    out += [f"{p}:{v}" for p, v in _RDP_DISPLAY.items() if p not in seen]
+    return "\r\n".join(out) + "\r\n"
+
+
+def tune_rdp_zip(raw):
+    """Return the RDP zip with every .rdp tuned for display. On any error, unchanged."""
+    try:
+        dst = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(raw)) as zin, \
+                zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
+            for item in zin.infolist():
+                data = zin.read(item.filename)
+                if item.filename.lower().endswith(".rdp"):
+                    txt = data.decode("utf-8", "replace")
+                    # Only rewrite when we clearly decoded a real .rdp, so a bad
+                    # decode can never corrupt the file - we just leave it as-is.
+                    if "full address:s:" in txt or "screen mode id:i" in txt:
+                        data = _tune_rdp(txt).encode("utf-8")
+                zout.writestr(item, data)
+        return dst.getvalue()
+    except Exception:
+        return raw
+
+
 def rdp_zip(lab_id):
     check_lab_id(lab_id)
     os.makedirs(TMP_DIR, exist_ok=True)
@@ -1130,7 +1175,7 @@ def rdp_zip(lab_id):
     try:
         core.ludus("range", "rdp", "-r", lab_id, "-o", path, timeout=120)
         with open(path, "rb") as fh:
-            return fh.read()
+            return tune_rdp_zip(fh.read())
     except core.LudusError as exc:
         raise ApiError(502, f"Couldn't get the RDP files: {exc}")
     except OSError:
