@@ -32,8 +32,9 @@ GALAXY_ROLES=(
 )
 # Galaxy collections needed by the add-on roles (GHOSTS server).
 GALAXY_COLLECTIONS=(
-  ansible.windows        # win_powershell / win_scheduled_task etc. - the Windows add-on roles (CALDERA agent, Sysmon, Atomic, DFIR, Defender-off, AD users, IIS) all need it
-  chocolatey.chocolatey  # win_chocolatey - the DFIR tools role installs packages with choco
+  ansible.windows        # win_powershell, win_get_url, win_file, ... - used across the Windows add-on roles
+  community.windows      # win_scheduled_task (CALDERA agent) - a different collection from ansible.windows
+  chocolatey.chocolatey  # win_chocolatey - DFIR tools and the endpoint-software add-on
   community.docker
   community.grafana
 )
