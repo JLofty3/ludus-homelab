@@ -914,6 +914,21 @@ def check_lab_id(lab_id):
     return lab_id
 
 
+def vm_order_key(is_router, ip, name):
+    """Order VM lists sensibly: the router first, then grouped by subnet (VLAN
+    octet, then host octet) so the AD box sits with its workstations, the tool
+    boxes cluster together and the attacker lands at the end; anything without an
+    IP yet falls to the bottom, by name."""
+    name = name or ""
+    if is_router:
+        return (0, 0, 0, name)
+    parts = (ip or "").split(".")
+    try:
+        return (1, int(parts[2]), int(parts[3]), name)
+    except (IndexError, ValueError):
+        return (2, 0, 0, name)
+
+
 def lab_detail(lab_id):
     check_lab_id(lab_id)
     try:
@@ -951,7 +966,7 @@ def lab_detail(lab_id):
             "domain": (cv.get("domain") or {}).get("fqdn") if cv else None,
             "can_reset": pve_enabled() and not router and v.get("proxmoxID") is not None,
         }
-    machines = list(by_vm.values())
+    machines = sorted(by_vm.values(), key=lambda m: vm_order_key(m["router"], m["ip"], m["name"]))
     tools = core.tool_logins(cfg, number) if cfg else []
     return {"id": r.get("rangeID", lab_id), "name": r.get("name") or "", "number": number,
             "state": state, "state_label": STATE_WORDS.get(state, state.title()),
@@ -979,7 +994,8 @@ def lab_stats(lab_id):
         return {"enabled": False, "vms": []}
     out = []
     metrics_error = None
-    for vmid, v in sorted(pve_lab_vmids(lab_id).items()):
+    for vmid, v in sorted(pve_lab_vmids(lab_id).items(),
+                          key=lambda kv: vm_order_key(bool(kv[1].get("isRouter")), kv[1].get("ip"), kv[1].get("name"))):
         # Ludus is the source of truth for power - the same field the VM table
         # shows - so the two panels can never contradict each other. Proxmox only
         # layers on the live resource metrics, when the monitoring token can read

@@ -798,3 +798,56 @@ details[open] > summary::before { transform: rotate(90deg); }
 .count-value { font-family: var(--display); font-weight: 700; font-size: 2.2rem; color: var(--accent); line-height: 1; font-variant-numeric: tabular-nums; }
 .count-label { font-size: 0.82rem; color: var(--ink-2); letter-spacing: 0.03em; text-align: center; }
 @media (prefers-reduced-motion: reduce) { .about-mark img { animation: none; } }
+
+/* ---------- interactive network map ---------- */
+.netmap-panel > h3 .ico { color: var(--accent); }
+.netmap { position: relative; border-radius: var(--r-md); overflow: hidden; border: 1px solid var(--line); background:
+  radial-gradient(900px 420px at 50% -10%, var(--accent-wash), transparent 70%), var(--sunk); }
+.netmap-svg { display: block; width: 100%; height: 460px; cursor: grab; touch-action: none; }
+.netmap-svg.grabbing { cursor: grabbing; }
+.nm-link { stroke-linecap: round; }
+.nm-node { cursor: pointer; color: var(--ink); }
+.nm-node:focus-visible { outline: none; }
+.nm-node:focus-visible .nm-disc { stroke-width: 3; filter: drop-shadow(0 0 7px var(--glow)); }
+.nm-disc { fill: var(--surface-solid); stroke-width: 2.4; transition: filter 0.15s; }
+.nm-node:hover .nm-disc { filter: drop-shadow(0 0 8px var(--glow)); }
+.nm-node.is-sel .nm-disc { stroke-width: 3.4; filter: drop-shadow(0 0 10px var(--glow)); }
+.nm-label { fill: var(--ink); font-family: var(--display); font-weight: 600; font-size: 13px; text-anchor: middle; paint-order: stroke;
+  stroke: var(--sunk); stroke-width: 3px; }
+.nm-node .logo, .nm-node .ico { pointer-events: none; }
+.nm-pow { fill: var(--ink-3); stroke: var(--surface-solid); stroke-width: 2; }
+.nm-pow.on { fill: var(--ok); filter: drop-shadow(0 0 5px color-mix(in oklab, var(--ok) 80%, transparent)); }
+
+.netmap-info { position: absolute; top: 12px; right: 12px; width: min(290px, calc(100% - 24px)); max-height: calc(100% - 24px); overflow: auto;
+  display: grid; gap: 7px; padding: 14px 15px; border: 1px solid var(--line); border-radius: var(--r-md);
+  background: color-mix(in oklab, var(--surface-solid) 82%, transparent); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
+  box-shadow: var(--shadow-pop); animation: nm-info-in 0.2s cubic-bezier(0.2, 0.7, 0.2, 1); }
+@keyframes nm-info-in { from { opacity: 0; transform: translateY(-6px) scale(0.98); } to { opacity: 1; transform: none; } }
+.nmi-head { display: flex; align-items: center; gap: 8px; }
+.nmi-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ink-3); flex: none; }
+.nmi-dot.on { background: var(--ok); box-shadow: 0 0 8px 1px color-mix(in oklab, var(--ok) 70%, transparent); }
+.nmi-title { font-family: var(--display); font-weight: 700; font-size: 1.08rem; overflow: hidden; text-overflow: ellipsis; }
+.nmi-close { margin-left: auto; flex: none; width: 24px; height: 24px; border: 1px solid var(--line); border-radius: 6px; background: var(--sunk); color: var(--ink-2); cursor: pointer; line-height: 1; }
+.nmi-close:hover { color: var(--ink); border-color: var(--accent); }
+.nmi-role { display: inline-block; width: fit-content; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;
+  color: var(--accent); background: var(--accent-wash); border: 1px solid color-mix(in oklab, var(--accent) 30%, var(--line)); border-radius: 999px; padding: 2px 9px; }
+.nmi-row { display: flex; justify-content: space-between; gap: 12px; font-size: 0.88rem; }
+.nmi-k { color: var(--ink-2); flex: none; }
+.nmi-v { text-align: right; word-break: break-word; font-variant-numeric: tabular-nums; }
+a.nmi-v { color: var(--accent-strong); }
+.nmi-tool { display: grid; gap: 4px; margin-top: 6px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.nmi-tool > .nmi-k:first-child { color: var(--ink); font-weight: 600; font-size: 0.9rem; }
+.nmi-note { margin-top: 2px; }
+.nmi-reset { margin-top: 8px; }
+
+.netmap-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.netmap-controls .btn-sm { min-width: 32px; }
+.netmap-hint { margin-left: 2px; }
+.netmap-legend { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-left: auto; }
+.nm-leg { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--ink-2); }
+.nm-swatch { width: 11px; height: 11px; border-radius: 3px; flex: none; box-shadow: 0 0 6px -1px currentColor; }
+@media (max-width: 640px) {
+  .netmap-svg { height: 380px; }
+  .netmap-info { position: static; width: auto; max-height: none; margin: 10px; }
+  .netmap-legend { margin-left: 0; }
+}

@@ -1066,19 +1066,186 @@
         h("span", { class: "dp-count", text: `${d.up} / ${d.total} up` })) : null);
   }
 
+  // ----------------------------------------------------------- network map
+  // A self-contained, dependency-free force-directed diagram of a lab: internet,
+  // router and every VM, with edges coloured by VLAN. Nodes drag, the canvas pans
+  // and zooms, and clicking a node opens an info panel with its identity + creds.
+  function networkMap(lab, onReset) {
+    const vms = lab.vms || [];
+    const toolsByIp = {};
+    for (const t of (lab.tools || [])) if (t.ip) (toolsByIp[t.ip] = toolsByIp[t.ip] || []).push(t);
+    const vlanOf = (ip) => { const p = String(ip || "").split("."); return p.length >= 3 ? p[2] : null; };
+    const roleOf = (vm, hasTool) =>
+      vm.router ? "Router" : vm.is_dc ? "Domain controller" : vm.family === "kali" ? "Attacker — Kali"
+      : hasTool ? "Security tool" : vm.family === "windows" ? "Windows host" : vm.family ? "Linux host" : "Host";
+
+    // VLAN colours: cycle the signal palette, pinning the attacker + tool nets.
+    const palette = ["--cable-1", "--cable-3", "--cable-2", "--cable-4", "--cable-5"];
+    const vlans = [...new Set(vms.filter((v) => !v.router).map((v) => vlanOf(v.ip)).filter((x) => x != null))].sort((a, b) => Number(a) - Number(b));
+    const vlanColor = {};
+    vlans.forEach((vl, i) => { vlanColor[vl] = `var(${palette[i % palette.length]})`; });
+    for (const v of vms) {
+      const vl = vlanOf(v.ip); if (vl == null) continue;
+      if (v.family === "kali") vlanColor[vl] = "var(--cable-attack)";
+      else if (toolsByIp[v.ip] && !vms.some((o) => vlanOf(o.ip) === vl && o.is_dc)) vlanColor[vl] = "var(--cable-tools)";
+    }
+
+    const nodes = [];
+    const addNode = (n) => { nodes.push(n); return n; };
+    const internet = addNode({ id: "__net", type: "internet", vlan: null, r: 26, x: 0, y: 0, vx: 0, vy: 0 });
+    let routerNode = null;
+    for (const v of vms) {
+      const hasTool = !!toolsByIp[v.ip], vl = v.router ? null : vlanOf(v.ip);
+      const key = v.router ? "router" : v.is_dc ? "dc" : v.family === "kali" ? "kali" : hasTool ? "tool" : v.family === "windows" ? "windows" : "linux";
+      const n = addNode({ id: v.name, type: key, role: roleOf(v, hasTool), vm: v, vlan: vl,
+        color: v.router ? "var(--ink-2)" : (vlanColor[vl] || "var(--cable-1)"), tools: toolsByIp[v.ip] || [],
+        r: v.router ? 28 : 24, x: 0, y: 0, vx: 0, vy: 0 });
+      if (v.router) routerNode = n;
+    }
+    const hub = routerNode || internet;
+    const links = [];
+    if (routerNode) links.push({ s: internet, t: routerNode, len: 95, color: "var(--line)", dashed: true });
+    for (const n of nodes) { if (n === internet || n === hub) continue; links.push({ s: hub, t: n, len: 140, color: n.color, dashed: false }); }
+
+    const mk = (tag, attrs) => { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+    const svg = mk("svg", { class: "netmap-svg" });
+    const viewG = mk("g", {}), linkG = mk("g", {}), nodeG = mk("g", {});
+    viewG.append(linkG, nodeG); svg.append(viewG);
+
+    for (const l of links) { l.el = mk("line", { class: "nm-link", stroke: l.color, "stroke-width": 2, "stroke-opacity": 0.5 }); if (l.dashed) l.el.setAttribute("stroke-dasharray", "4 5"); linkG.append(l.el); }
+    for (const n of nodes) {
+      const g = mk("g", { class: "nm-node nm-" + n.type, tabindex: "0", role: "button" });
+      const disc = mk("circle", { class: "nm-disc", r: n.r }); disc.style.stroke = n.color;
+      const glyph = n.type === "internet" ? icon("connect") : (n.vm ? vmIcon(n.vm) : icon("router"));
+      // A nested <svg> takes its size from the width/height ATTRIBUTES, not CSS, in
+      // Chrome - without them it defaults to ~100% of the map. Keep the icon class
+      // for its fill/stroke styling.
+      glyph.setAttribute("x", -13); glyph.setAttribute("y", -13);
+      glyph.setAttribute("width", 26); glyph.setAttribute("height", 26);
+      const label = mk("text", { class: "nm-label", y: n.r + 15 });
+      label.textContent = n.type === "internet" ? "Internet" : n.vm.name.replace(lab.id + "-", "");
+      g.append(disc, glyph, label);
+      if (n.vm && !n.vm.router) { n.powEl = mk("circle", { class: "nm-pow" + (n.vm.on ? " on" : ""), cx: n.r * 0.7, cy: -n.r * 0.7, r: 4 }); g.append(n.powEl); }
+      n.el = g; nodeG.append(g);
+    }
+
+    let W = 820, H = 460, pan = { x: 0, y: 0 }, zoom = 1, laidOut = false, cooling = 0, raf = 0;
+    const reduced = reducedMotion();
+    const applyT = () => viewG.setAttribute("transform", `translate(${pan.x} ${pan.y}) scale(${zoom})`);
+
+    function initialLayout() {
+      const cx = W / 2, cy = H / 2;
+      hub.x = cx; hub.y = cy + 14; internet.x = cx; internet.y = cy - Math.min(175, H * 0.37);
+      const groups = {};
+      for (const n of nodes) { if (n === internet || n === hub) continue; const k = n.vlan == null ? "_" : n.vlan; (groups[k] = groups[k] || []).push(n); }
+      const keys = Object.keys(groups), spread = Math.PI * 1.5, base = Math.PI * 0.75;
+      keys.forEach((k, gi) => {
+        const ang = base + (keys.length === 1 ? spread / 2 : (gi / (keys.length - 1)) * spread), arr = groups[k];
+        arr.forEach((n, i) => { const rad = 150 + (i % 2) * 46, a = ang + (i - (arr.length - 1) / 2) * 0.3;
+          n.x = cx + Math.cos(a) * rad; n.y = cy + 14 + Math.sin(a) * rad; });
+      });
+    }
+    function step() {
+      const cx = W / 2, cy = H / 2, cent = {}, cnt = {};
+      for (const n of nodes) if (n.vlan != null) { (cent[n.vlan] = cent[n.vlan] || { x: 0, y: 0 }).x += n.x; cent[n.vlan].y += n.y; cnt[n.vlan] = (cnt[n.vlan] || 0) + 1; }
+      for (const k in cent) { cent[k].x /= cnt[k]; cent[k].y /= cnt[k]; }
+      for (const n of nodes) {
+        if (n.fx != null) { n.x = n.fx; n.y = n.fy; n.vx = n.vy = 0; continue; }
+        let fx = (cx - n.x) * 0.012, fy = (cy - n.y) * 0.012;
+        if (n.vlan != null) { fx += (cent[n.vlan].x - n.x) * 0.02; fy += (cent[n.vlan].y - n.y) * 0.02; }
+        for (const m of nodes) { if (m === n) continue; let dx = n.x - m.x, dy = n.y - m.y, d2 = dx * dx + dy * dy || 0.01, d = Math.sqrt(d2);
+          if (d < 0.5) { dx = Math.random() - 0.5; dy = Math.random() - 0.5; d = 1; }
+          const rep = 3200 / d2; fx += dx / d * rep; fy += dy / d * rep;
+          const min = n.r + m.r + 16; if (d < min) { const p = (min - d) * 0.4; fx += dx / d * p; fy += dy / d * p; } }
+        n.vx = (n.vx + fx) * 0.8; n.vy = (n.vy + fy) * 0.8;
+      }
+      for (const l of links) { const a = l.s, b = l.t; let dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 0.01, f = (d - l.len) / d * 0.05, mx = dx * f, my = dy * f;
+        if (a.fx == null) { a.vx += mx; a.vy += my; } if (b.fx == null) { b.vx -= mx; b.vy -= my; } }
+      for (const n of nodes) { if (n.fx != null) continue; n.x += n.vx; n.y += n.vy; }
+    }
+    function render() {
+      for (const l of links) { l.el.setAttribute("x1", l.s.x); l.el.setAttribute("y1", l.s.y); l.el.setAttribute("x2", l.t.x); l.el.setAttribute("y2", l.t.y); }
+      for (const n of nodes) n.el.setAttribute("transform", `translate(${n.x} ${n.y})`);
+    }
+    function frame() { if (cooling > 0) { step(); render(); cooling--; raf = requestAnimationFrame(frame); } else raf = 0; }
+    function reheat() { if (reduced) { settle(60); return; } cooling = Math.max(cooling, 90); if (!raf) raf = requestAnimationFrame(frame); }
+    function settle(t) { for (let i = 0; i < t; i++) step(); render(); }
+
+    const toLocal = (e) => { const r = svg.getBoundingClientRect(); return { x: (e.clientX - r.left - pan.x) / zoom, y: (e.clientY - r.top - pan.y) / zoom }; };
+    let drag = null, dragMoved = false, panning = null;
+    svg.addEventListener("pointerdown", (e) => {
+      const g = e.target.closest(".nm-node");
+      if (g) { const n = nodes.find((x) => x.el === g); if (!n) return; drag = n; dragMoved = false; const p = toLocal(e); n._dx = n.x - p.x; n._dy = n.y - p.y; n.fx = n.x; n.fy = n.y; try { svg.setPointerCapture(e.pointerId); } catch (_) {} }
+      else { clearSel(); panning = { x: e.clientX, y: e.clientY }; svg.classList.add("grabbing"); try { svg.setPointerCapture(e.pointerId); } catch (_) {} }
+    });
+    svg.addEventListener("pointermove", (e) => {
+      if (drag) { const p = toLocal(e); drag.fx = drag.x = p.x + drag._dx; drag.fy = drag.y = p.y + drag._dy; dragMoved = true; reduced ? render() : reheat(); }
+      else if (panning) { pan.x += e.clientX - panning.x; pan.y += e.clientY - panning.y; panning = { x: e.clientX, y: e.clientY }; applyT(); }
+    });
+    const endPtr = () => { if (drag) { if (!dragMoved) { drag.fx = drag.fy = null; select(drag); } drag = null; } if (panning) { panning = null; svg.classList.remove("grabbing"); } };
+    svg.addEventListener("pointerup", endPtr); svg.addEventListener("pointercancel", endPtr);
+    svg.addEventListener("wheel", (e) => { e.preventDefault(); const r = svg.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top, f = e.deltaY < 0 ? 1.12 : 0.89, nz = Math.min(2.6, Math.max(0.4, zoom * f)), k = nz / zoom; pan.x = sx - (sx - pan.x) * k; pan.y = sy - (sy - pan.y) * k; zoom = nz; applyT(); }, { passive: false });
+    svg.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { const g = e.target.closest(".nm-node"); const n = g && nodes.find((x) => x.el === g); if (n) { e.preventDefault(); select(n); } } });
+
+    const info = h("div", { class: "netmap-info", hidden: true });
+    const rowEl = (k, val, copy) => (val == null || val === "") ? null : h("div", { class: "nmi-row" }, h("span", { class: "nmi-k", text: k }), h("span", { class: "nmi-v" + (copy ? " copyable" : ""), text: String(val) }));
+    function buildInfo(n) {
+      const close = h("button", { class: "nmi-close", type: "button", "aria-label": "Close", onclick: clearSel }, "✕");
+      if (n.type === "internet") return h("div", {}, h("div", { class: "nmi-head" }, h("span", { class: "nmi-title", text: "Internet" }), close),
+        h("p", { class: "help", text: "Outbound access via the router's NAT. Inbound connections from the internet are blocked." }));
+      const v = n.vm;
+      const kids = [h("div", { class: "nmi-head" }, h("span", { class: "nmi-dot" + (v.on ? " on" : "") }), h("span", { class: "nmi-title", text: v.name }), close),
+        h("span", { class: "nmi-role", text: n.role }), rowEl("IP", v.ip, true),
+        v.ip ? rowEl("Network", `VLAN ${vlanOf(v.ip)} · 10.${lab.number}.${vlanOf(v.ip)}.0/24`) : null,
+        rowEl("OS", v.os), rowEl("Domain", v.domain)];
+      if (v.router) kids.push(h("p", { class: "help", text: "NAT gateway and router between the lab's networks. Provides DHCP and internet access." }));
+      else {
+        if (v.default_account) { kids.push(rowEl("Login", v.default_account, true), rowEl("Password", "password", true),
+          h("p", { class: "nmi-note help", text: "Ludus default — unless you've changed it." })); }
+        for (const t of n.tools) kids.push(h("div", { class: "nmi-tool" }, h("span", { class: "nmi-k", text: t.label }),
+          t.url ? h("a", { class: "nmi-v", href: t.url, target: "_blank", rel: "noopener", text: t.url }) : null,
+          rowEl("User", t.username, true), rowEl("Pass", t.password, true)));
+        if (v.can_reset && v.on && onReset) kids.push(h("button", { class: "btn btn-sm nmi-reset", type: "button", onclick: () => onReset(v) }, icon("key"), "Reset password"));
+      }
+      return h("div", {}, ...kids.filter(Boolean));
+    }
+    function select(n) { for (const x of nodes) x.el.classList.toggle("is-sel", x === n); info.hidden = false; info.replaceChildren(buildInfo(n)); }
+    function clearSel() { for (const x of nodes) x.el.classList.remove("is-sel"); info.hidden = true; }
+
+    const zoomBy = (f) => { const nz = Math.min(2.6, Math.max(0.4, zoom * f)), k = nz / zoom; pan.x = W / 2 - (W / 2 - pan.x) * k; pan.y = H / 2 - (H / 2 - pan.y) * k; zoom = nz; applyT(); };
+    const controls = h("div", { class: "netmap-controls" },
+      h("button", { class: "btn btn-sm", type: "button", title: "Reset layout",
+        onclick: () => { pan = { x: 0, y: 0 }; zoom = 1; applyT(); for (const n of nodes) n.fx = n.fy = null; initialLayout(); reduced ? settle(400) : reheat(); } }, icon("refresh")),
+      h("button", { class: "btn btn-sm", type: "button", title: "Zoom out", onclick: () => zoomBy(0.87) }, "\u2212"),
+      h("button", { class: "btn btn-sm", type: "button", title: "Zoom in", onclick: () => zoomBy(1.15) }, "+"),
+      h("span", { class: "netmap-hint muted small", text: "Drag nodes · scroll to zoom · click for details" }),
+      h("div", { class: "netmap-legend" }, ...vlans.map((vl) => h("span", { class: "nm-leg" }, h("span", { class: "nm-swatch", style: `background:${vlanColor[vl]}` }), h("span", { text: `VLAN ${vl}` })))));
+
+    const el = h("div", { class: "netmap" }, svg, info, controls);
+    const ro = new ResizeObserver(() => {
+      const w = svg.clientWidth, hh = svg.clientHeight; if (!w || !hh) return;
+      W = w; H = hh; svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+      if (!laidOut) { laidOut = true; initialLayout(); settle(reduced ? 400 : 70); if (!reduced) reheat(); }
+    });
+    ro.observe(svg);
+    return { el, update(l) { const m = {}; for (const v of (l.vms || [])) m[v.name] = v;
+      for (const n of nodes) { const v = m[n.id]; if (v) { n.vm = v; if (n.powEl) n.powEl.classList.toggle("on", !!v.on); } } } };
+  }
+
   async function labDetail(id, box) {
     const enc = encodeURIComponent(id);
     const head = h("div", { class: "detail-head" });
     const toolbar = h("div", { class: "toolbar" });
     const deployBanner = h("div", {});
     const extra = h("div", {});
+    const mapPanel = h("div", {});
     const vmsPanel = h("div", { class: "panel" });
     const statsPanel = h("div", { class: "panel", hidden: true });
     const toolsPanel = h("div", { class: "panel" });
     const logBox = h("pre", { class: "log", tabindex: "0", "aria-label": "Build log" });
     const logDetails = h("details", { class: "panel" }, h("summary", {}, h("h3", { text: "Full build log" })), logBox);
     const errorsBox = h("pre", { class: "log", hidden: true });
-    box.replaceChildren(head, toolbar, deployBanner, extra, vmsPanel, statsPanel, toolsPanel, logDetails, errorsBox);
+    box.replaceChildren(head, toolbar, deployBanner, extra, mapPanel, vmsPanel, statsPanel, toolsPanel, logDetails, errorsBox);
     let lab = null;
     let toolbarFor = "";
     let statsStarted = false;
@@ -1088,6 +1255,7 @@
     let notifyAsked = false;    // only prompt for browser-notification permission once
     let lastLog = "";           // most recent build-log text (feeds the staged HUD)
     let deploySig = null;       // skip rebuilding the build HUD when nothing changed
+    let netmap = null;          // interactive network map, built once per lab view
     const baseTitle = document.title;
 
     // Alert when a build we're watching finishes, so you don't have to babysit the
@@ -1226,6 +1394,16 @@
         lab.tools.map((t) => [t.label, t.url, t.username, t.password])]);
       if (sig === panelsSig) return;
       panelsSig = sig;
+
+      // Interactive network map: build once when the VMs have settled, then only
+      // refresh power state on later polls so a layout you've arranged is kept.
+      if (!deploying && lab.vms.length) {
+        if (!netmap) {
+          netmap = networkMap(lab, resetForm);
+          mapPanel.replaceChildren(h("div", { class: "panel netmap-panel" },
+            h("h3", {}, icon("connect"), " Network map"), netmap.el));
+        } else { netmap.update(lab); }
+      } else if (deploying) { mapPanel.replaceChildren(); netmap = null; }
 
       const canReset = lab.vms.some((v) => v.can_reset);
       const cols = canReset ? ["VM", "IP", "Power", "Password"] : ["VM", "IP", "Power"];
