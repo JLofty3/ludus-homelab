@@ -1028,10 +1028,10 @@
       toolsPanel.replaceChildren(h("h3", { text: "Security tools" }),
         scrollTable(h("thead", {}, h("tr", {}, ["Tool", "Address", "Username", "Password"].map((t) => h("th", { text: t })))),
           h("tbody", {}, lab.tools.map((t) => h("tr", {}, h("td", { text: t.label }),
-            h("td", {}, t.url.startsWith("https://") ? h("a", { href: t.url, target: "_blank", rel: "noopener", text: t.url }) : `RDP to ${t.ip}`),
+            h("td", {}, t.url.startsWith("http") ? h("a", { href: t.url, target: "_blank", rel: "noopener", text: t.url }) : `RDP to ${t.ip}`),
             h("td", { text: t.username }),
             h("td", {}, h("span", { class: "copyable", title: "Copy", onclick: () => copy(t.password), text: t.password })))))),
-        h("p", { class: "help", text: "Connect with WireGuard first (see Connect). The tools use self-signed certificates, so your browser will warn once." }));
+        h("p", { class: "help", text: "Connect with WireGuard first (see Connect). HTTPS tools use self-signed certificates, so your browser will warn once; CALDERA and GHOSTS are plain HTTP." }));
 
       if (deploying && !logDetails.open) { logDetails.open = true; }
       if (logDetails.open) loadLog();
