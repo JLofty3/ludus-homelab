@@ -1,0 +1,60 @@
+<svg width="220" height="246" viewBox="0 0 100 112" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="BASTION">
+  <defs>
+    <linearGradient id="bm-ice" x1="50" y1="2" x2="50" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#9fe0ff"/>
+      <stop offset="0.45" stop-color="#38bdf8"/>
+      <stop offset="1" stop-color="#0369a1"/>
+    </linearGradient>
+    <linearGradient id="bm-panel" x1="50" y1="12" x2="50" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#103954"/>
+      <stop offset="1" stop-color="#061726"/>
+    </linearGradient>
+    <linearGradient id="bm-sheen" x1="30" y1="8" x2="60" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.5"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="bm-core" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#eaf8ff"/>
+      <stop offset="0.5" stop-color="#4cc7f5"/>
+      <stop offset="1" stop-color="#0ea5e9"/>
+    </radialGradient>
+    <filter id="bm-glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="2.1" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <!-- bastion star-fort shield: ice rim -->
+  <path d="M50 4 L80 4 L90 16 L85 33 L95 44 L86 75 L50 108 L14 75 L5 44 L15 33 L10 16 L20 4 Z"
+        fill="url(#bm-ice)" filter="url(#bm-glow)"/>
+  <!-- inner glass panel -->
+  <path d="M50 11 L77 11 L85 21 L80.5 35 L88 43.5 L80.5 71 L50 100 L19.5 71 L12 43.5 L19.5 35 L15 21 L23 11 Z"
+        fill="url(#bm-panel)"/>
+
+  <!-- range network inside the keep -->
+  <g stroke="#58c7f0" stroke-width="1.6" stroke-linecap="round" opacity="0.9" filter="url(#bm-glow)">
+    <line x1="50" y1="54" x2="28" y2="33"/>
+    <line x1="50" y1="54" x2="72" y2="33"/>
+    <line x1="50" y1="54" x2="22" y2="58"/>
+    <line x1="50" y1="54" x2="78" y2="58"/>
+    <line x1="50" y1="54" x2="40" y2="84"/>
+    <line x1="50" y1="54" x2="60" y2="84"/>
+  </g>
+  <g fill="#cfeeff" filter="url(#bm-glow)">
+    <circle cx="28" cy="33" r="2.6"/><circle cx="72" cy="33" r="2.6"/>
+    <circle cx="22" cy="58" r="2.6"/><circle cx="78" cy="58" r="2.6"/>
+    <circle cx="40" cy="84" r="2.6"/><circle cx="60" cy="84" r="2.6"/>
+  </g>
+
+  <!-- central keep: a hex node -->
+  <path d="M50 41 L61.3 47.5 L61.3 60.5 L50 67 L38.7 60.5 L38.7 47.5 Z"
+        fill="url(#bm-core)" stroke="#eaf8ff" stroke-width="1.4" filter="url(#bm-glow)"/>
+  <path d="M50 47.5 L55.8 50.8 L55.8 57.3 L50 60.6 L44.2 57.3 L44.2 50.8 Z"
+        fill="#06283d" opacity="0.55"/>
+  <circle cx="50" cy="54" r="2.2" fill="#eaf8ff"/>
+
+  <!-- glass sheen + rim light -->
+  <path d="M50 11 L77 11 L85 21 L80.5 35 L50 35 Z" fill="url(#bm-sheen)" opacity="0.7"/>
+  <path d="M50 4 L80 4 L90 16 L85 33 L95 44 L86 75 L50 108 L14 75 L5 44 L15 33 L10 16 L20 4 Z"
+        fill="none" stroke="#d6f1ff" stroke-width="1.1" stroke-opacity="0.85"/>
+</svg>

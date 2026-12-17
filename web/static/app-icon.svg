@@ -1,39 +1,43 @@
-<svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0.3" y2="1">
-      <stop offset="0" stop-color="#223040"/>
-      <stop offset="1" stop-color="#0d131a"/>
+    <linearGradient id="ai-bg" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#132c44"/><stop offset="1" stop-color="#060f1a"/>
     </linearGradient>
-    <linearGradient id="amber" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#ffd15c"/>
-      <stop offset="1" stop-color="#e8a600"/>
+    <linearGradient id="ai-ice" x1="256" y1="96" x2="256" y2="452" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#9fe0ff"/><stop offset="0.45" stop-color="#38bdf8"/><stop offset="1" stop-color="#0369a1"/>
     </linearGradient>
-    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%">
-      <feGaussianBlur stdDeviation="7"/>
-    </filter>
+    <linearGradient id="ai-panel" x1="256" y1="130" x2="256" y2="440" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#103954"/><stop offset="1" stop-color="#061726"/>
+    </linearGradient>
+    <linearGradient id="ai-sheen" x1="160" y1="110" x2="260" y2="300" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.45"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="ai-core" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#eaf8ff"/><stop offset="0.5" stop-color="#4cc7f5"/><stop offset="1" stop-color="#0ea5e9"/>
+    </radialGradient>
+    <radialGradient id="ai-halo" cx="0.5" cy="0.42" r="0.6">
+      <stop offset="0" stop-color="#1b5e8a" stop-opacity="0.65"/><stop offset="1" stop-color="#1b5e8a" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="ai-glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="7"/></filter>
   </defs>
-
-  <!-- squircle background -->
-  <rect width="512" height="512" rx="114" fill="url(#bg)"/>
-
-  <!-- subtle network constellation -->
-  <g stroke="#3a4a5a" stroke-width="4" fill="#3a4a5a" opacity="0.75" stroke-linecap="round">
-    <line x1="150" y1="150" x2="256" y2="214"/>
-    <line x1="366" y1="150" x2="256" y2="214"/>
-    <line x1="150" y1="362" x2="256" y2="298"/>
-    <line x1="366" y1="362" x2="256" y2="298"/>
-    <circle cx="150" cy="150" r="13"/>
-    <circle cx="366" cy="150" r="13"/>
-    <circle cx="150" cy="362" r="13"/>
-    <circle cx="366" cy="362" r="13"/>
-  </g>
-
-  <!-- amber server / node at the centre -->
-  <g>
-    <rect x="178" y="186" width="156" height="140" rx="26" fill="url(#amber)"/>
-    <!-- two slot lines + an activity LED, cut in the slate colour -->
-    <rect x="204" y="222" width="104" height="13" rx="6.5" fill="#15202b"/>
-    <rect x="204" y="258" width="74" height="13" rx="6.5" fill="#15202b"/>
-    <circle cx="300" cy="264" r="9" fill="#2bd37e"/>
+  <rect width="512" height="512" rx="114" fill="url(#ai-bg)"/>
+  <circle cx="256" cy="232" r="190" fill="url(#ai-halo)"/>
+  <g transform="translate(106 96) scale(3.0)">
+    <path d="M50 4 L80 4 L90 16 L85 33 L95 44 L86 75 L50 108 L14 75 L5 44 L15 33 L10 16 L20 4 Z" fill="url(#ai-ice)"/>
+    <path d="M50 11 L77 11 L85 21 L80.5 35 L88 43.5 L80.5 71 L50 100 L19.5 71 L12 43.5 L19.5 35 L15 21 L23 11 Z" fill="url(#ai-panel)"/>
+    <g stroke="#58c7f0" stroke-width="1.6" stroke-linecap="round" opacity="0.9">
+      <line x1="50" y1="54" x2="28" y2="33"/><line x1="50" y1="54" x2="72" y2="33"/>
+      <line x1="50" y1="54" x2="22" y2="58"/><line x1="50" y1="54" x2="78" y2="58"/>
+      <line x1="50" y1="54" x2="40" y2="84"/><line x1="50" y1="54" x2="60" y2="84"/>
+    </g>
+    <g fill="#cfeeff">
+      <circle cx="28" cy="33" r="2.6"/><circle cx="72" cy="33" r="2.6"/><circle cx="22" cy="58" r="2.6"/>
+      <circle cx="78" cy="58" r="2.6"/><circle cx="40" cy="84" r="2.6"/><circle cx="60" cy="84" r="2.6"/>
+    </g>
+    <path d="M50 41 L61.3 47.5 L61.3 60.5 L50 67 L38.7 60.5 L38.7 47.5 Z" fill="url(#ai-core)" stroke="#eaf8ff" stroke-width="1.4"/>
+    <path d="M50 47.5 L55.8 50.8 L55.8 57.3 L50 60.6 L44.2 57.3 L44.2 50.8 Z" fill="#06283d" opacity="0.5"/>
+    <circle cx="50" cy="54" r="2.2" fill="#eaf8ff"/>
+    <path d="M50 11 L77 11 L85 21 L80.5 35 L50 35 Z" fill="url(#ai-sheen)" opacity="0.7"/>
+    <path d="M50 4 L80 4 L90 16 L85 33 L95 44 L86 75 L50 108 L14 75 L5 44 L15 33 L10 16 L20 4 Z" fill="none" stroke="#d6f1ff" stroke-width="1.1" stroke-opacity="0.8"/>
   </g>
 </svg>

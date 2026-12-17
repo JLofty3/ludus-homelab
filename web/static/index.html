@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Lab builder</title>
-  <meta name="description" content="Spin up cyber-range labs and home services on your own Proxmox server.">
-  <meta name="theme-color" content="#0e1419" media="(prefers-color-scheme: dark)">
-  <meta name="theme-color" content="#e7ebef" media="(prefers-color-scheme: light)">
+  <title>BASTION</title>
+  <meta name="description" content="BASTION — spin up cyber-range labs and home services on your own Proxmox server.">
+  <meta name="theme-color" content="#060b14" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#d9e4f0" media="(prefers-color-scheme: light)">
   <link rel="manifest" href="/static/manifest.webmanifest">
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="/static/favicon-32.png" sizes="32x32" type="image/png">
@@ -14,12 +14,15 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Lab builder">
+  <meta name="apple-mobile-web-app-title" content="BASTION">
   <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/logos.js" defer></script>
   <script src="/static/app.js" defer></script>
+  <script src="/static/bg.js" defer></script>
 </head>
 <body>
-  <div id="app"><p class="visually-hidden">Loading the lab builder.</p></div>
+  <canvas id="bg-canvas" aria-hidden="true"></canvas>
+  <div id="app"><p class="visually-hidden">Loading BASTION.</p></div>
   <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 </body>
 </html>

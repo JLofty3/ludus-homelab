@@ -1,5 +1,5 @@
 "use strict";
-/* Lab builder - front end for the Ludus homelab launcher.
+/* BASTION - front end for the Ludus homelab launcher.
    Plain DOM, no framework. Everything shown comes from /api/* on the same
    server; text is always set with textContent, never as HTML. */
 (() => {
@@ -106,25 +106,99 @@
     return el;
   }
 
-  const VM_ICON = { windows: ["windows", "k-windows"], linux: ["linux", "k-linux"], kali: ["kali", "k-kali"],
-    tool: ["tool", "k-tool"], router: ["router", "k-router"] };
-  function vmIcon(vm) {
-    const dc = vm.is_dc || (vm.tags || []).some((t) => String(t).startsWith("DC for"));
-    if (dc) return icon("dc", "k-dc");
-    const kind = vm.kind || (vm.router ? "router" : vm.family) || "linux";
-    const [name, cls] = VM_ICON[kind] || VM_ICON.linux;
+  // ---------------------------------------------------------------- logos
+  // Official brand marks (simple-icons, in brand colour) + original glyphs for the
+  // niche security tools, supplied by logos.js. logo() tries a brand mark, then a
+  // glyph, then falls back to the line-icon set so nothing ever renders blank.
+  const LOGOS = (window.BASTION_LOGOS || { BRAND: {}, GLYPH: {}, TINT: {} });
+  function darkNow() {
+    const t = document.documentElement.getAttribute("data-theme");
+    if (t === "dark") return true;
+    if (t === "light") return false;
+    return matchMedia("(prefers-color-scheme: dark)").matches;
+  }
+  function brandFill(hex) {   // lift near-black brand colours (GitHub, Apple) onto the navy glass
+    const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+    if (!m) return hex || "currentColor";
+    const n = parseInt(m[1], 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+    if (darkNow() && 0.2126 * r + 0.7152 * g + 0.0722 * b < 60) return "#cfe3f5";
+    return hex;
+  }
+  function svgEl(cls) {
+    const el = document.createElementNS(SVGNS, "svg");
+    el.setAttribute("class", cls); el.setAttribute("viewBox", "0 0 24 24"); el.setAttribute("aria-hidden", "true");
+    return el;
+  }
+  function logo(name, cls) {
+    const b = LOGOS.BRAND[name];
+    if (b) {
+      const el = svgEl("logo" + (cls ? " " + cls : ""));
+      const p = document.createElementNS(SVGNS, "path");
+      p.setAttribute("d", b.path); p.setAttribute("fill", brandFill(b.hex));
+      el.append(p);
+      return el;
+    }
+    const g = LOGOS.GLYPH[name];
+    if (g) {
+      const el = svgEl("logo glyph" + (cls ? " " + cls : ""));
+      if (LOGOS.TINT[name]) el.style.color = LOGOS.TINT[name];
+      for (const [tag, attrs] of g) {
+        const node = document.createElementNS(SVGNS, tag);
+        for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+        el.append(node);
+      }
+      return el;
+    }
     return icon(name, cls);
   }
-  const ADDON_ICON = { elastic: "siem", wazuh: "siem", velociraptor: "dfir", sysmon: "eye",
-    dfir: "dfir", ghosts: "activity", badblood: "ad" };
+  function osKey(t) {   // template string -> OS logo key
+    t = String(t || "").toLowerCase();
+    if (t.includes("win")) return "windows";
+    if (t.includes("kali")) return "kali";
+    if (t.includes("ubuntu")) return "ubuntu";
+    if (t.includes("debian")) return "debian";
+    if (t.includes("rocky")) return "rocky";
+    if (t.includes("fedora")) return "fedora";
+    if (t.includes("rhel") || t.includes("redhat") || t.includes("centos")) return "redhat";
+    return "linux";
+  }
+  function vmIcon(vm) {
+    const dc = vm.is_dc || (vm.tags || []).some((t) => String(t).startsWith("DC for"));
+    if (vm.router || vm.kind === "router") return icon("router", "k-router");
+    if (dc) return logo("windows", "k-dc");
+    const kind = vm.kind || vm.family || "linux";
+    if (kind === "windows") return logo("windows", "k-windows");
+    if (kind === "kali") return logo("kali", "k-kali");
+    if (kind === "tool") return icon("tool", "k-tool");
+    return logo(vm.template ? osKey(vm.template) : "linux", "k-linux");
+  }
+  const ADDON_LOGO = { elastic: "elastic", wazuh: "wazuh", velociraptor: "velociraptor",
+    arkime: "arkime", caldera: "caldera", atomic: "atomic", sysmon: "sysmon",
+    software: "chocolatey", wallpaper: "wallpaper", dfir: "dfir", ghosts: "ghosts", badblood: "badblood" };
+  function addonLogo(key, cls) { return logo(ADDON_LOGO[key] || "tool", cls); }
+  function toolLogo(label, cls) {   // TOOL_ACCESS label -> logo key
+    const s = String(label || "").toLowerCase();
+    const k = s.includes("elastic") ? "elastic" : s.includes("kibana") ? "kibana"
+      : s.includes("wazuh") ? "wazuh" : s.includes("velociraptor") ? "velociraptor"
+      : s.includes("arkime") ? "arkime" : s.includes("caldera") ? "caldera"
+      : s.includes("ghost") ? "ghosts" : s.includes("grafana") ? "grafana"
+      : s.includes("sigma") ? "sigma" : s.includes("hayabusa") ? "hayabusa"
+      : s.includes("chainsaw") ? "chainsaw" : s.includes("atomic") ? "atomic"
+      : s.includes("sysmon") ? "sysmon" : "tool";
+    return logo(k, cls);
+  }
   function labIcon(l) {
     const b = String(l.blueprint || "");
-    if (b.includes("minecraft")) return icon("cube", "k-linux");
-    if (b.includes("jellyfin")) return icon("film", "k-linux");
-    if (b.includes("samba")) return icon("folder", "k-linux");
-    if (b.includes("linux")) return icon("linux", "k-linux");
-    if (b.includes("goad") || b.includes("ad")) return icon("ad", "k-dc");
+    if (b.includes("minecraft")) return logo("minecraft");
+    if (b.includes("jellyfin")) return logo("jellyfin");
+    if (b.includes("samba")) return logo("samba");
+    if (b.includes("linux")) return logo("linux");
+    if (b.includes("goad") || b.includes("ad")) return logo("windows");
     return icon("grid");
+  }
+  function brandMark(cls) {   // the BASTION shield mark, as an <img> so its gradients survive
+    return h("img", { class: "brand-logo" + (cls ? " " + cls : ""), src: "/static/bastion-mark.svg",
+      alt: "", width: "34", height: "37" });
   }
 
   function netArt() {
@@ -341,8 +415,8 @@
     const link = (hash, label, key, glyph) => h("a", { href: hash, "aria-current": active === key ? "page" : false },
       icon(glyph), h("span", { text: label }));
     const header = h("header", { class: "topbar" },
-      h("div", { class: "brand" }, icon("logo", "brand-logo"),
-        h("span", { class: "brand-name", text: "Lab builder" }),
+      h("div", { class: "brand" }, brandMark(),
+        h("span", { class: "brand-name", text: "BASTION" }),
         state.node ? h("span", { class: "brand-node", text: state.node }) : null),
       h("nav", { class: "nav", "aria-label": "Sections" },
         link("#/build", "Build a lab", "build", "build"), link("#/labs", "Your labs", "labs", "grid"),
@@ -402,7 +476,7 @@
       h("div", { class: "auth-top" }, themeToggle()),
       h("section", { class: "auth-hero" },
         netArt(),
-        h("div", { class: "auth-badge" }, icon("logo", "brand-logo"), h("span", { text: "Lab builder" })),
+        h("div", { class: "auth-badge" }, brandMark(), h("span", { class: "brand-name", text: "BASTION" })),
         h("h1", { text: "Spin up labs and home services on your own server." }),
         h("p", { class: "lead", text: "A console for your Proxmox box: build cyber-range labs, or stand up a Minecraft server, media library or file share — in a few clicks, all in one place." }),
         h("div", { class: "auth-points" },
@@ -541,7 +615,7 @@
         const row = h("div", { class: reason ? "addon is-na" : "addon" },
           h("label", { class: "check", for: id }, box,
             h("span", {}, h("span", { class: "field-label" },
-              icon(ADDON_ICON[a.key] || "tool", "addon-ico"), h("span", { text: a.title }))),
+              addonLogo(a.key, "addon-ico"), h("span", { text: a.title }))),
             h("span", { class: "ram", text: a.ram ? `+${a.ram} GB` : "no extra VM" }),
             h("span", { class: "help", text: reason ? `Not available for this lab: ${reason}` : a.detail })));
         if (!reason && a.key === "dfir" && B.addons.includes("dfir")) {
@@ -1071,7 +1145,7 @@
       toolsPanel.hidden = !lab.tools.length;
       toolsPanel.replaceChildren(h("h3", { text: "Security tools" }),
         scrollTable(h("thead", {}, h("tr", {}, ["Tool", "Address", "Username", "Password"].map((t) => h("th", { text: t })))),
-          h("tbody", {}, lab.tools.map((t) => h("tr", {}, h("td", { text: t.label }),
+          h("tbody", {}, lab.tools.map((t) => h("tr", {}, h("td", {}, h("span", { class: "vm-name" }, toolLogo(t.label), h("span", { text: t.label }))),
             h("td", {}, t.url.startsWith("http") ? h("a", { href: t.url, target: "_blank", rel: "noopener", text: t.url }) : `RDP to ${t.ip}`),
             h("td", { text: t.username }),
             h("td", {}, h("span", { class: "copyable", title: "Copy", onclick: () => copy(t.password), text: t.password })))))),
@@ -1273,7 +1347,7 @@
       all.addEventListener("click", () => act(all, async () => { toast((await api("POST", "/api/templates/build", { all: true })).message); await draw(); }, "Starting"));
       table.replaceChildren(h("div", { class: "detail-head" }, h("h3", { text: "On this node" }), all),
         scrollTable(h("thead", {}, h("tr", {}, ["Operating system", "Template", "Status"].map((t) => h("th", { text: t })))),
-          h("tbody", {}, d.templates.map((t) => h("tr", {}, h("td", { text: t.label }), h("td", { class: "muted", text: t.template }),
+          h("tbody", {}, d.templates.map((t) => h("tr", {}, h("td", {}, h("span", { class: "vm-name" }, logo(osKey(t.template), "k-" + (osKey(t.template) === "windows" ? "windows" : osKey(t.template) === "kali" ? "kali" : "linux")), h("span", { text: t.label }))), h("td", { class: "muted", text: t.template }),
             h("td", {}, t.state === "building" ? buildBar(t)
               : h("span", { class: "state " + (t.state === "ready" ? "state-ready" : "state-missing"),
                 text: t.state === "ready" ? "Ready" : "Not built" })))))));
@@ -1607,7 +1681,7 @@
     copyBtn.addEventListener("click", () => {
       const body = ta.value.trim();
       if (!body) { out.textContent = "Type what you'd like first."; return; }
-      copy(`Lab builder feature request (v${state.version || "?"}, node ${state.node || "?"}):\n\n${body}`);
+      copy(`BASTION feature request (v${state.version || "?"}, node ${state.node || "?"}):\n\n${body}`);
       out.textContent = "Copied — paste it to Claude. The change comes back as the next update you pull.";
     });
     return h("div", { class: "panel" },
@@ -1792,7 +1866,7 @@
       netArt(),
       h("div", { class: "auth-top" }, themeToggle()),
       h("section", { class: "setup-inner reveal" },
-        h("div", { class: "auth-badge" }, icon("logo", "brand-logo"), h("span", { text: "Lab builder" })),
+        h("div", { class: "auth-badge" }, brandMark(), h("span", { class: "brand-name", text: "BASTION" })),
         h("h1", { class: "setup-title", text: "You're all set up." }),
         h("p", { class: "lead", text: "Your node is connected and the catalogue is installed. Build a cyber-range lab to learn and break things safely, or stand up a home service for yourself and your family." }),
         h("div", { class: "ready" },
