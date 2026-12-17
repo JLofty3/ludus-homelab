@@ -187,6 +187,28 @@
     return data;
   }
 
+  // Download a file by fetching its bytes and saving them from memory, instead of
+  // an <a download> navigation. With a self-signed HTTPS cert (our default), the
+  // browser lets fetch/XHR through once you've accepted the cert, but blocks
+  // <a download> navigations with "Failed - Network error" - so we pull the bytes
+  // over fetch (which works) and hand the browser a local blob to save.
+  async function download(path, filename) {
+    let res;
+    try { res = await fetch(path, { credentials: "same-origin", headers: { "X-Lab-Request": "1" } }); }
+    catch { throw new Error("Can't reach the lab builder. Is the node on?"); }
+    if (!res.ok) {
+      let msg = `Download failed (${res.status}).`;
+      try { const j = await res.json(); if (j && j.error) msg = j.error; } catch { /* response wasn't JSON */ }
+      throw new Error(msg);
+    }
+    const url = URL.createObjectURL(await res.blob());
+    const a = h("a", { href: url, download: filename });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+
   function toast(message, kind) {
     const t = h("div", { class: "toast" + (kind === "bad" ? " bad" : ""), text: message });
     toasts.append(t);
@@ -222,6 +244,14 @@
       clearTimeout(armed); armed = null; b.textContent = label;
       onConfirm(b);
     });
+    return b;
+  }
+
+  // A button that downloads a file via fetch+blob (see download()), showing a
+  // spinner and surfacing any error as a toast rather than failing silently.
+  function downloadButton(label, cls, path, filename) {
+    const b = h("button", { class: "btn " + (cls || ""), type: "button", text: label });
+    b.addEventListener("click", () => act(b, () => download(path, filename), "Downloading…"));
     return b;
   }
 
@@ -945,7 +975,7 @@
       testing.addEventListener("click", () => run(testing, lab.testing ? "testing_stop" : "testing_start", null, lab.testing ? "Rolling back" : "Snapshotting"));
       const rebuild = confirmButton("Rebuild", "Click again to rebuild", "", (b) => run(b, "redeploy", null, "Starting"));
       const stop = deploying ? confirmButton("Stop the build", "Click again to stop", "btn-danger", (b) => run(b, "abort", null, "Stopping")) : null;
-      const rdp = h("a", { class: "btn", href: `/api/labs/${enc}/rdp`, download: `${id}-rdp.zip`, text: "RDP files" });
+      const rdp = downloadButton("RDP files", "", `/api/labs/${enc}/rdp`, `${id}-rdp.zip`);
       const errs = h("button", { class: "btn btn-quiet", type: "button", text: "Show build errors" });
       errs.addEventListener("click", () => act(errs, async () => {
         const r = await api("GET", `/api/labs/${enc}/errors`);
@@ -1358,7 +1388,7 @@
       h("div", { class: "panel" },
         h("h3", { text: "1. Get on the lab network" }),
         h("p", { text: "Every lab sits on its own private network inside the node. WireGuard puts your computer on those networks." }),
-        h("div", { class: "toolbar" }, h("a", { class: "btn btn-build", href: "/api/wireguard", download: "ludus-wireguard.conf", text: "Download WireGuard config" }),
+        h("div", { class: "toolbar" }, downloadButton("Download WireGuard config", "btn-build", "/api/wireguard", "ludus-wireguard.conf"),
           h("a", { class: "btn", href: "https://www.wireguard.com/install/", target: "_blank", rel: "noopener", text: "Get the WireGuard app" })),
         h("p", { class: "muted", text: "Import the file into the WireGuard app and turn the tunnel on." })),
       h("div", { class: "panel" },
@@ -1381,8 +1411,10 @@
     const block = h("pre", { class: "mcp-config", text: "" });
     const reveal = h("button", { class: "btn btn-quiet btn-sm", type: "button", text: "Reveal token" });
     const copyBtn = h("button", { class: "btn btn-build btn-sm", type: "button", text: "Copy config" });
-    const dl = h("a", { class: "btn btn-sm", href: "/ca.crt", download: "lab-builder-ca.crt" },
-      icon("download"), " Download the certificate");
+    const dl = h("button", { class: "btn btn-sm", type: "button" }, icon("download"), " Download the certificate");
+    dl.addEventListener("click", async () => {
+      try { await download("/ca.crt", "lab-builder-ca.crt"); } catch (e) { toast(e.message, "bad"); }
+    });
 
     const cfg = (token) => JSON.stringify({
       mcpServers: {
@@ -1445,8 +1477,10 @@
   function certPanel() {
     const fp = h("code", { class: "cert-fp", text: "checking…" });
     const expires = h("span", { text: "—" });
-    const dl = h("a", { class: "btn btn-build", href: "/ca.crt", download: "lab-builder-ca.crt" },
-      icon("download"), " Download the certificate");
+    const dl = h("button", { class: "btn btn-build", type: "button" }, icon("download"), " Download the certificate");
+    dl.addEventListener("click", async () => {
+      try { await download("/ca.crt", "lab-builder-ca.crt"); } catch (e) { toast(e.message, "bad"); }
+    });
 
     const steps = (...items) => h("ol", { class: "cert-steps" }, items.map((t) => h("li", { text: t })));
     const os = (name, ico, content) => h("details", { class: "cert-os" },
