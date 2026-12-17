@@ -800,7 +800,6 @@ details[open] > summary::before { transform: rotate(90deg); }
 @media (prefers-reduced-motion: reduce) { .about-mark img { animation: none; } }
 
 /* ---------- interactive network map ---------- */
-.netmap-panel > h3 .ico { color: var(--accent); }
 .netmap { position: relative; border-radius: var(--r-md); overflow: hidden; border: 1px solid var(--line); background:
   radial-gradient(900px 420px at 50% -10%, var(--accent-wash), transparent 70%), var(--sunk); }
 .netmap-svg { display: block; width: 100%; height: 460px; cursor: grab; touch-action: none; }
@@ -888,3 +887,17 @@ a.nmi-v { color: var(--accent-strong); }
 .hold-btn.holding .hold-fill { width: 100%; transition: width var(--hold-ms, 1300ms) linear; }
 .hold-btn.done .hold-fill { width: 100%; }
 .hold-label { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 8px; }
+
+/* ---------- machines panel: table / map toggle ---------- */
+.vm-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
+.vm-panel-head h3 { display: flex; align-items: center; gap: 8px; }
+.vm-panel-head h3 .ico { color: var(--accent); }
+.vm-viewtoggle { width: auto; flex: none; }
+.vm-viewtoggle label { padding: 5px 13px; display: inline-flex; align-items: center; gap: 6px; }
+.vm-viewtoggle .ico { width: 1.05em; height: 1.05em; }
+.vm-table-box[hidden], .vm-map-box[hidden] { display: none; }
+
+/* a node that just appeared during a live build fades in */
+@keyframes nm-appear { from { opacity: 0; } to { opacity: 1; } }
+.nm-node.nm-new { animation: nm-appear 0.5s ease-out; }
+@media (prefers-reduced-motion: reduce) { .nm-node.nm-new { animation: none; } }

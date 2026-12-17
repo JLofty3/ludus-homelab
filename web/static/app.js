@@ -1143,55 +1143,26 @@
   // router and every VM, with edges coloured by VLAN. Nodes drag, the canvas pans
   // and zooms, and clicking a node opens an info panel with its identity + creds.
   function networkMap(lab, onReset) {
-    const vms = lab.vms || [];
-    const toolsByIp = {};
-    for (const t of (lab.tools || [])) if (t.ip) (toolsByIp[t.ip] = toolsByIp[t.ip] || []).push(t);
     const vlanOf = (ip) => { const p = String(ip || "").split("."); return p.length >= 3 ? p[2] : null; };
     const roleOf = (vm, hasTool) =>
       vm.router ? "Router" : vm.is_dc ? "Domain controller" : vm.family === "kali" ? "Attacker — Kali"
       : hasTool ? "Security tool" : vm.family === "windows" ? "Windows host" : vm.family ? "Linux host" : "Host";
-
-    // VLAN colours: cycle the signal palette, pinning the attacker + tool nets.
     const palette = ["--cable-1", "--cable-3", "--cable-2", "--cable-4", "--cable-5"];
-    const vlans = [...new Set(vms.filter((v) => !v.router).map((v) => vlanOf(v.ip)).filter((x) => x != null))].sort((a, b) => Number(a) - Number(b));
-    const vlanColor = {};
-    vlans.forEach((vl, i) => { vlanColor[vl] = `var(${palette[i % palette.length]})`; });
-    for (const v of vms) {
-      const vl = vlanOf(v.ip); if (vl == null) continue;
-      if (v.family === "kali") vlanColor[vl] = "var(--cable-attack)";
-      else if (toolsByIp[v.ip] && !vms.some((o) => vlanOf(o.ip) === vl && o.is_dc)) vlanColor[vl] = "var(--cable-tools)";
-    }
-
-    const nodes = [];
-    const addNode = (n) => { nodes.push(n); return n; };
-    const internet = addNode({ id: "__net", type: "internet", vlan: null, r: 26, x: 0, y: 0, vx: 0, vy: 0 });
-    let routerNode = null;
-    for (const v of vms) {
-      const hasTool = !!toolsByIp[v.ip], vl = v.router ? null : vlanOf(v.ip);
-      const key = v.router ? "router" : v.is_dc ? "dc" : v.family === "kali" ? "kali" : hasTool ? "tool" : v.family === "windows" ? "windows" : "linux";
-      const n = addNode({ id: v.name, type: key, role: roleOf(v, hasTool), vm: v, vlan: vl,
-        color: v.router ? "var(--ink-2)" : (vlanColor[vl] || "var(--cable-1)"), tools: toolsByIp[v.ip] || [],
-        r: v.router ? 28 : 24, x: 0, y: 0, vx: 0, vy: 0 });
-      if (v.router) routerNode = n;
-    }
-    const hub = routerNode || internet;
-    const links = [];
-    if (routerNode) links.push({ s: internet, t: routerNode, len: 95, color: "var(--line)", dashed: true });
-    for (const n of nodes) { if (n === internet || n === hub) continue; links.push({ s: hub, t: n, len: 140, color: n.color, dashed: false }); }
 
     const mk = (tag, attrs) => { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
     const svg = mk("svg", { class: "netmap-svg" });
     const viewG = mk("g", {}), linkG = mk("g", {}), nodeG = mk("g", {});
     viewG.append(linkG, nodeG); svg.append(viewG);
 
-    for (const l of links) { l.el = mk("line", { class: "nm-link", stroke: l.color, "stroke-width": 2, "stroke-opacity": 0.5 }); if (l.dashed) l.el.setAttribute("stroke-dasharray", "4 5"); linkG.append(l.el); }
-    for (const n of nodes) {
-      const g = mk("g", { class: "nm-node nm-" + n.type, tabindex: "0", role: "button" });
-      const disc = mk("circle", { class: "nm-disc", r: n.r }); disc.style.stroke = n.color;
+    const nodes = [], byId = {};
+    let links = [], vlans = [], vlanColor = {}, routerNode = null;
+    const internet = { id: "__net", type: "internet", vlan: null, r: 26, x: 0, y: 0, vx: 0, vy: 0 };
+
+    function makeNodeEl(n) {
+      const g = mk("g", { class: "nm-node nm-" + n.type + " nm-new", tabindex: "0", role: "button" });
+      const disc = mk("circle", { class: "nm-disc", r: n.r }); disc.style.stroke = n.color; n.discEl = disc;
       const glyph = n.type === "internet" ? icon("connect") : (n.vm ? vmIcon(n.vm) : icon("router"));
-      // A nested <svg> takes its size from the width/height ATTRIBUTES, not CSS, in
-      // Chrome - without them it defaults to ~100% of the map. Keep the icon class
-      // for its fill/stroke styling.
+      // A nested <svg> is sized by its width/height ATTRIBUTES, not CSS, in Chrome.
       glyph.setAttribute("x", -13); glyph.setAttribute("y", -13);
       glyph.setAttribute("width", 26); glyph.setAttribute("height", 26);
       const label = mk("text", { class: "nm-label", y: n.r + 15 });
@@ -1199,6 +1170,58 @@
       g.append(disc, glyph, label);
       if (n.vm && !n.vm.router) { n.powEl = mk("circle", { class: "nm-pow" + (n.vm.on ? " on" : ""), cx: n.r * 0.7, cy: -n.r * 0.7, r: 4 }); g.append(n.powEl); }
       n.el = g; nodeG.append(g);
+      setTimeout(() => g.classList.remove("nm-new"), 600);   // one-shot fade-in for a node that just appeared
+    }
+
+    function computeColors(vms, toolsByIp) {
+      vlans = [...new Set(vms.filter((v) => !v.router).map((v) => vlanOf(v.ip)).filter((x) => x != null))].sort((a, b) => Number(a) - Number(b));
+      vlanColor = {};
+      vlans.forEach((vl, i) => { vlanColor[vl] = `var(${palette[i % palette.length]})`; });
+      for (const v of vms) { const vl = vlanOf(v.ip); if (vl == null) continue;
+        if (v.family === "kali") vlanColor[vl] = "var(--cable-attack)";
+        else if (toolsByIp[v.ip] && !vms.some((o) => vlanOf(o.ip) === vl && o.is_dc)) vlanColor[vl] = "var(--cable-tools)"; }
+    }
+
+    // Reconcile the graph with the current lab: new VM nodes appear (fading in, with
+    // the sim pulling them out from the router), existing ones update, vanished ones
+    // drop, and links rebuild. This is what makes the map grow live during a build.
+    // Returns true when nodes were added or removed.
+    function syncGraph(l) {
+      const vms = l.vms || [], toolsByIp = {};
+      for (const t of (l.tools || [])) if (t.ip) (toolsByIp[t.ip] = toolsByIp[t.ip] || []).push(t);
+      computeColors(vms, toolsByIp);
+      let changed = false;
+      if (!byId.__net) { byId.__net = internet; nodes.push(internet); makeNodeEl(internet); changed = true; }
+      const hubBase = nodes.find((n) => n.vm && n.vm.router) || internet;
+      const wanted = new Set(["__net"]);
+      routerNode = null;
+      for (const v of vms) {
+        wanted.add(v.name);
+        const hasTool = !!toolsByIp[v.ip], vl = v.router ? null : vlanOf(v.ip);
+        const key = v.router ? "router" : v.is_dc ? "dc" : v.family === "kali" ? "kali" : hasTool ? "tool" : v.family === "windows" ? "windows" : "linux";
+        const color = v.router ? "var(--ink-2)" : (vlanColor[vl] || "var(--cable-1)");
+        let n = byId[v.name];
+        if (n) {
+          n.vm = v; n.tools = toolsByIp[v.ip] || []; n.role = roleOf(v, hasTool); n.vlan = vl; n.color = color; n.type = key;
+          n.el.setAttribute("class", "nm-node nm-" + key); if (n.discEl) n.discEl.style.stroke = color;
+          if (n.powEl) n.powEl.classList.toggle("on", !!v.on);
+        } else {
+          n = { id: v.name, type: key, role: roleOf(v, hasTool), vm: v, vlan: vl, color, tools: toolsByIp[v.ip] || [], r: v.router ? 28 : 24,
+            x: hubBase.x + (Math.random() - 0.5) * 60, y: hubBase.y + (Math.random() - 0.5) * 60, vx: 0, vy: 0 };
+          byId[v.name] = n; nodes.push(n); makeNodeEl(n); changed = true;
+        }
+        if (v.router) routerNode = n;
+      }
+      for (let i = nodes.length - 1; i >= 0; i--) { const n = nodes[i]; if (!wanted.has(n.id)) { n.el.remove(); delete byId[n.id]; nodes.splice(i, 1); changed = true; } }
+      // rebuild links from scratch (cheap; node positions are preserved)
+      for (const ln of links) ln.el.remove();
+      links = [];
+      const hub = routerNode || internet;
+      if (routerNode) links.push({ s: internet, t: routerNode, len: 95, color: "var(--line)", dashed: true });
+      for (const n of nodes) { if (n === internet || n === hub) continue; links.push({ s: hub, t: n, len: 140, color: n.color, dashed: false }); }
+      for (const ln of links) { ln.el = mk("line", { class: "nm-link", stroke: ln.color, "stroke-width": 2, "stroke-opacity": 0.5 }); if (ln.dashed) ln.el.setAttribute("stroke-dasharray", "4 5"); linkG.append(ln.el); }
+      drawLegend();
+      return changed;
     }
 
     let W = 820, H = 460, pan = { x: 0, y: 0 }, zoom = 1, laidOut = false, cooling = 0, raf = 0;
@@ -1206,7 +1229,7 @@
     const applyT = () => viewG.setAttribute("transform", `translate(${pan.x} ${pan.y}) scale(${zoom})`);
 
     function initialLayout() {
-      const cx = W / 2, cy = H / 2;
+      const cx = W / 2, cy = H / 2, hub = routerNode || internet;
       hub.x = cx; hub.y = cy + 14; internet.x = cx; internet.y = cy - Math.min(175, H * 0.37);
       const groups = {};
       for (const n of nodes) { if (n === internet || n === hub) continue; const k = n.vlan == null ? "_" : n.vlan; (groups[k] = groups[k] || []).push(n); }
@@ -1285,13 +1308,15 @@
     function clearSel() { for (const x of nodes) x.el.classList.remove("is-sel"); info.hidden = true; }
 
     const zoomBy = (f) => { const nz = Math.min(2.6, Math.max(0.4, zoom * f)), k = nz / zoom; pan.x = W / 2 - (W / 2 - pan.x) * k; pan.y = H / 2 - (H / 2 - pan.y) * k; zoom = nz; applyT(); };
+    const legendEl = h("div", { class: "netmap-legend" });
+    function drawLegend() { legendEl.replaceChildren(...vlans.map((vl) => h("span", { class: "nm-leg" }, h("span", { class: "nm-swatch", style: `background:${vlanColor[vl]}` }), h("span", { text: `VLAN ${vl}` })))); }
     const controls = h("div", { class: "netmap-controls" },
       h("button", { class: "btn btn-sm", type: "button", title: "Reset layout",
         onclick: () => { pan = { x: 0, y: 0 }; zoom = 1; applyT(); for (const n of nodes) n.fx = n.fy = null; initialLayout(); reduced ? settle(400) : reheat(); } }, icon("refresh")),
       h("button", { class: "btn btn-sm", type: "button", title: "Zoom out", onclick: () => zoomBy(0.87) }, "\u2212"),
       h("button", { class: "btn btn-sm", type: "button", title: "Zoom in", onclick: () => zoomBy(1.15) }, "+"),
       h("span", { class: "netmap-hint muted small", text: "Drag nodes · scroll to zoom · click for details" }),
-      h("div", { class: "netmap-legend" }, ...vlans.map((vl) => h("span", { class: "nm-leg" }, h("span", { class: "nm-swatch", style: `background:${vlanColor[vl]}` }), h("span", { text: `VLAN ${vl}` })))));
+      legendEl);
 
     const el = h("div", { class: "netmap" }, svg, info, controls);
     const ro = new ResizeObserver(() => {
@@ -1300,8 +1325,8 @@
       if (!laidOut) { laidOut = true; initialLayout(); settle(reduced ? 400 : 70); if (!reduced) reheat(); }
     });
     ro.observe(svg);
-    return { el, update(l) { const m = {}; for (const v of (l.vms || [])) m[v.name] = v;
-      for (const n of nodes) { const v = m[n.id]; if (v) { n.vm = v; if (n.powEl) n.powEl.classList.toggle("on", !!v.on); } } } };
+    syncGraph(lab);   // initial build
+    return { el, update(l) { if (syncGraph(l) && laidOut) reheat(); } };
   }
 
   async function labDetail(id, box) {
@@ -1310,14 +1335,13 @@
     const toolbar = h("div", { class: "toolbar" });
     const deployBanner = h("div", {});
     const extra = h("div", {});
-    const mapPanel = h("div", {});
-    const vmsPanel = h("div", { class: "panel" });
+    const vmsPanel = h("div", { class: "panel vm-panel" });
     const statsPanel = h("div", { class: "panel", hidden: true });
     const toolsPanel = h("div", { class: "panel" });
     const logBox = h("pre", { class: "log", tabindex: "0", "aria-label": "Build log" });
     const logDetails = h("details", { class: "panel" }, h("summary", {}, h("h3", { text: "Full build log" })), logBox);
     const errorsBox = h("pre", { class: "log", hidden: true });
-    box.replaceChildren(head, toolbar, deployBanner, extra, mapPanel, vmsPanel, statsPanel, toolsPanel, logDetails, errorsBox);
+    box.replaceChildren(head, toolbar, deployBanner, extra, vmsPanel, statsPanel, toolsPanel, logDetails, errorsBox);
     let lab = null;
     let toolbarFor = "";
     let statsStarted = false;
@@ -1327,7 +1351,9 @@
     let notifyAsked = false;    // only prompt for browser-notification permission once
     let lastLog = "";           // most recent build-log text (feeds the staged HUD)
     let deploySig = null;       // skip rebuilding the build HUD when nothing changed
-    let netmap = null;          // interactive network map, built once per lab view
+    let netmap = null;          // interactive network map, built lazily when shown
+    let vmScaffold = false, tableBox = null, netmapBox = null;
+    let vmView = localStorage.getItem("bastion-vmview") === "map" ? "map" : "table";
     const baseTitle = document.title;
 
     // Alert when a build we're watching finishes, so you don't have to babysit the
@@ -1447,6 +1473,30 @@
       toolbar.replaceChildren(...[powerOn, powerOff, snap, back, testing, rebuild, stop, rdp, errs, del].filter(Boolean));
     };
 
+    // Machines panel: one panel with a Table / Map toggle. The table re-renders each
+    // poll; the map is built once (lazily, when the Map view is first shown) so it
+    // keeps its layout and grows live as VMs appear during a build.
+    function buildVmPanel() {
+      if (vmScaffold) return;
+      vmScaffold = true;
+      tableBox = h("div", { class: "vm-table-box" });
+      netmapBox = h("div", { class: "vm-map-box" });
+      const viewLabel = (val, text, glyph) => h("label", {}, h("input", { type: "radio", name: "vmview", value: val,
+        checked: vmView === val, onchange: () => { vmView = val; localStorage.setItem("bastion-vmview", val); applyVmView(); } }),
+        icon(glyph), h("span", { text }));
+      vmsPanel.replaceChildren(
+        h("div", { class: "vm-panel-head" }, h("h3", {}, icon("server"), " Machines"),
+          h("div", { class: "segmented vm-viewtoggle" }, viewLabel("table", "Table", "grid"), viewLabel("map", "Map", "connect"))),
+        tableBox, netmapBox);
+      applyVmView();
+    }
+    function applyVmView() {
+      if (!vmScaffold) return;
+      const showMap = vmView === "map";
+      tableBox.hidden = showMap; netmapBox.hidden = !showMap;
+      if (showMap && !netmap && lab && lab.vms.length) { netmap = networkMap(lab, resetForm); netmapBox.replaceChildren(netmap.el); }
+    }
+
     const drawPanels = (deploying) => {
       // Always: start live stats once, and keep the build log current each poll.
       if (lab.monitoring && !statsStarted && lab.vms.length && !deploying) {
@@ -1467,19 +1517,14 @@
       if (sig === panelsSig) return;
       panelsSig = sig;
 
-      // Interactive network map: build once when the VMs have settled, then only
-      // refresh power state on later polls so a layout you've arranged is kept.
-      if (!deploying && lab.vms.length) {
-        if (!netmap) {
-          netmap = networkMap(lab, resetForm);
-          mapPanel.replaceChildren(h("div", { class: "panel netmap-panel" },
-            h("h3", {}, icon("connect"), " Network map"), netmap.el));
-        } else { netmap.update(lab); }
-      } else if (deploying) { mapPanel.replaceChildren(); netmap = null; }
+      // Machines: table re-renders each poll; the map (if built) grows/refreshes live.
+      buildVmPanel();
+      if (netmap) netmap.update(lab);
+      else if (vmView === "map") applyVmView();   // build it now that VMs exist
 
       const canReset = lab.vms.some((v) => v.can_reset);
       const cols = canReset ? ["VM", "IP", "Power", "Password"] : ["VM", "IP", "Power"];
-      vmsPanel.replaceChildren(h("h3", { text: "VMs" }), lab.vms.length
+      tableBox.replaceChildren(lab.vms.length
         ? scrollTable(h("thead", {}, h("tr", {}, cols.map((t) => h("th", { text: t })))),
           h("tbody", {}, lab.vms.map((v) => {
             const cells = [
