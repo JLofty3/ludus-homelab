@@ -25,6 +25,7 @@ Settings come from environment variables (see setup.sh):
 import os
 import secrets
 import sys
+import urllib.parse
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 for _candidate in (os.environ.get("LAB_LIB"), os.path.join(HERE, "..", "lib"), "/opt/ludus-homelab/lib"):
@@ -211,7 +212,8 @@ def register_tools(mcp):
     def stop_operation(range_id: str, operation_id: str) -> dict:
         """Stop a running CALDERA operation in a detection lab."""
         url = _caldera_url(range_id)
-        _guard(web.caldera_request, url, "PATCH", "/api/v2/operations/" + str(operation_id),
+        _guard(web.caldera_request, url, "PATCH",
+               "/api/v2/operations/" + urllib.parse.quote(str(operation_id), safe=""),
                {"state": "finished"})
         return {"stopped": True, "id": operation_id}
 
@@ -271,7 +273,8 @@ def register_tools(mcp):
         (ability, status, which agent, technique), so you can report what happened
         and tell the user what to hunt for."""
         url = _caldera_url(range_id)
-        op = _guard(web.caldera_request, url, "GET", "/api/v2/operations/" + str(operation_id))
+        op = _guard(web.caldera_request, url, "GET",
+                    "/api/v2/operations/" + urllib.parse.quote(str(operation_id), safe=""))
         links = op.get("chain") or op.get("links") or []
         steps = [{"ability": (link.get("ability") or {}).get("name") or link.get("ability_id"),
                   "technique": (link.get("ability") or {}).get("technique_id"),

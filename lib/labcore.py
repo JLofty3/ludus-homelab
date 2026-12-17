@@ -18,7 +18,7 @@ import tempfile
 
 import yaml
 
-VERSION = "1.22.4"
+VERSION = "1.22.5"
 LUDUS = os.environ.get("LUDUS_BIN", "ludus")
 KEY_FILES = [p for p in (os.environ.get("LAB_KEY_FILE"), "/root/.config/ludus-lab/env", "/etc/ludus-lab/env") if p]
 DEFAULT_ROUTER_TEMPLATE = "debian-13-x64-server-template"
@@ -450,11 +450,18 @@ def hostname_matches(vm, prefix):
 
 
 def free_octet(cfg, vlan, start):
+    # Host octets run 2..253 (1 is the router/gateway, 254/255 reserved). Start at
+    # the caller's preferred octet and walk upward, wrapping 253 -> 2, until a free
+    # one turns up. The counter bounds the walk to the 252 valid octets so a full
+    # VLAN raises cleanly instead of spinning forever (today's VM caps keep a VLAN
+    # far from full, but this stays safe if those caps ever grow).
     used = {vm.get("ip_last_octet") for vm in vms(cfg) if vm.get("vlan") == vlan}
-    octet = start
-    while octet in used or octet >= 254:
+    octet = start if 2 <= start <= 253 else 2
+    for _ in range(252):
+        if octet not in used:
+            return octet
         octet = octet + 1 if octet < 253 else 2
-    return octet
+    raise LudusError("No free IP addresses left on VLAN %s (all host octets 2-253 are in use)." % vlan)
 
 
 def router_ram(cfg):
@@ -1559,7 +1566,12 @@ def apply_addons(cfg, keys, dfir_template=None):
         return [], [], None
     endpoints = [v for v in vms(cfg) if not is_kali(v) and not is_tool(v)]
     used = {v.get("vlan") for v in vms(cfg)}
-    vlan = next(v for v in (50, 60, 70, 80, 90, 150, 200, 250) if v not in used)
+    # All tool servers share one dedicated VLAN; pick the first spare one. The
+    # default keeps this from raising a bare StopIteration if a lab ever already
+    # occupies every candidate (no blueprint comes close today).
+    vlan = next((v for v in (50, 60, 70, 80, 90, 150, 200, 250) if v not in used), None)
+    if vlan is None:
+        raise LudusError("No spare VLAN left for the add-on tool servers.")
     new_vms, ports, notes = [], [], []
 
     if "elastic" in keys:

@@ -592,7 +592,7 @@ def operation_report(range_id, operation_id):
     techniques. Lets you grade a blind hunt against ground truth. Shared by the
     Red page and the MCP operation_report tool."""
     url = _caldera_for(range_id)
-    op = caldera_request(url, "GET", "/api/v2/operations/" + str(operation_id))
+    op = caldera_request(url, "GET", "/api/v2/operations/" + urllib.parse.quote(str(operation_id), safe=""))
     links = op.get("chain") or op.get("links") or []
     timeline = []
     for link in links:
