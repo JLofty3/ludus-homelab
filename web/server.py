@@ -506,9 +506,10 @@ def _reachable(ip, port, timeout=0.6):
 
 
 def caldera_request(base_url, method, path, body=None, timeout=8):
-    """Call a detection lab's CALDERA REST API (self-signed TLS inside the range,
-    header auth). Returns parsed JSON or raises ApiError. Shared by the Red page
-    and the MCP red tools so there's one place that talks to CALDERA."""
+    """Call a detection lab's CALDERA REST API (plain HTTP on :8888 with --insecure;
+    header auth). The SSL context below is a no-op for http and only matters if a
+    CALDERA is ever fronted with TLS. Returns parsed JSON or raises ApiError. Shared
+    by the Red page and the MCP red tools so there's one place that talks to CALDERA."""
     import urllib.request
     if not CALDERA_KEY:
         raise ApiError(400, "No CALDERA key set. Put the api_key_red from the detection "
