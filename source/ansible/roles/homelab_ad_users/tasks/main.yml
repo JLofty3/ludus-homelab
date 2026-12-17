@@ -4,14 +4,20 @@
 # something to hunt, phish, lock out, or escalate from. Best-effort: a hiccup on
 # one account never fails the range.
 - name: Create domain users and department groups
+  # Values go in as typed parameters, never interpolated into the script body, so
+  # a password or group name can't break the script or inject PowerShell.
   ansible.windows.win_powershell:
+    parameters:
+      Count: "{{ ad_users_count | int }}"
+      Password: "{{ ad_users_password }}"
+      GroupsJson: "{{ ad_users_groups | to_json }}"
     script: |
+      param([int]$Count, [string]$Password, [string]$GroupsJson)
       $ErrorActionPreference = 'Stop'
       Import-Module ActiveDirectory
 
-      $count    = [int]{{ ad_users_count }}
-      $password = ConvertTo-SecureString '{{ ad_users_password }}' -AsPlainText -Force
-      $depts    = ConvertFrom-Json '{{ ad_users_groups | to_json }}'
+      $password = ConvertTo-SecureString $Password -AsPlainText -Force
+      $depts    = ConvertFrom-Json $GroupsJson
       $domain   = Get-ADDomain
       $usersDN  = "CN=Users," + $domain.DistinguishedName
 
@@ -29,7 +35,7 @@
       }
 
       $made = 0
-      for ($i = 0; $i -lt $count; $i++) {
+      for ($i = 0; $i -lt $Count; $i++) {
         $f = $first[$i % $first.Count]
         $l = $last[[math]::Floor($i / $first.Count) % $last.Count]
         $sam = ("{0}.{1}" -f $f, $l).ToLower()
@@ -48,9 +54,10 @@
           $made++
         } catch { }
       }
-      Write-Output "ad_users created: $made of $count"
+      Write-Output "ad_users created: $made of $Count"
   register: ad_users_result
   failed_when: false
+  no_log: true   # the password is a parameter; keep it out of the logs
 
 - name: Report how many users were created
   ansible.builtin.debug:
