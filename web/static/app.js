@@ -430,6 +430,8 @@
     } catch { /* the meters are a nicety */ }
   }
 
+  let lastSection = null;   // which tab is mounted, so the view transition plays
+                            // on a real tab switch but not on in-tab navigation
   function shell(active, content) {
     const link = (hash, label, key, glyph) => h("a", { href: hash, "aria-current": active === key ? "page" : false },
       icon(glyph), h("span", { text: label }));
@@ -449,7 +451,9 @@
       h("div", { class: "who" }, h("span", { class: "who-name", text: state.user }),
         h("button", { class: "btn btn-quiet", type: "button", text: "Sign out", onclick: signOut })),
     );
-    app.replaceChildren(header, h("main", { id: "main" }, content));
+    const main = h("main", { id: "main" }, content);
+    if (active !== lastSection) { main.classList.add("view-enter"); lastSection = active; }
+    app.replaceChildren(header, main);
   }
 
   // ---------------------------------------------------------------- sign in
@@ -977,6 +981,13 @@
         detail.replaceChildren();
         return;
       }
+      // Default to the first lab in place - update the URL without re-navigating -
+      // so switching to this tab renders once (and its entrance animation plays)
+      // instead of bouncing through a second navigation.
+      if (!selected) {
+        selected = data.labs[0].id;
+        history.replaceState(history.state, "", "#/labs/" + encodeURIComponent(selected));
+      }
       // Only rebuild the list when it actually changed, so it doesn't churn every 8s.
       const sig = JSON.stringify([selected, data.labs.map((l) => [l.id, l.state, l.state_label, l.name, l.vms, l.number, l.testing])]);
       if (sig !== listSig) {
@@ -986,7 +997,6 @@
           h("span", { class: "id", text: l.id }), h("span", { class: `pill pill-${l.state.split(" ")[0]}`, text: l.state_label }),
           h("span", { class: "sub", text: `${l.name ? l.name + ". " : ""}${plural(l.vms, "VM")}, 10.${l.number}.0.0/16${l.testing ? ", testing mode on" : ""}` }))));
       }
-      if (!selected) { location.replace(`#/labs/${encodeURIComponent(data.labs[0].id)}`); }
     };
     await drawList();
     every(8000, drawList);

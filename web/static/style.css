@@ -620,6 +620,12 @@ details[open] > summary::before { transform: rotate(90deg); }
 /* ---------- motion ---------- */
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 .reveal { animation: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+
+/* View transition: the main content eases in on every tab switch (scoped in JS
+   to real section changes, so in-tab navigation doesn't replay it). */
+@keyframes view-enter { from { opacity: 0; transform: translateY(9px); } to { opacity: 1; transform: none; } }
+#main.view-enter { animation: view-enter 0.33s cubic-bezier(0.22, 0.7, 0.2, 1); }
+@media (prefers-reduced-motion: reduce) { #main.view-enter { animation: none; } }
 .build .steps .step { animation: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 .build .steps .step:nth-child(2) { animation-delay: 0.06s; }
 .build .steps .step:nth-child(3) { animation-delay: 0.12s; }
