@@ -871,19 +871,26 @@
     const list = h("div", { class: "lab-list", "aria-label": "Labs" });
     const detail = h("section", { class: "detail", "aria-live": "off" });
     shell("labs", h("div", { class: "labs" }, h("div", { class: "field" }, h("h1", { text: "Your labs" }), list), detail));
+    let listSig = null;
     const drawList = async () => {
       let data;
       try { data = await api("GET", "/api/labs"); } catch (e) { list.replaceChildren(h("p", { class: "notice bad", text: e.message })); return; }
       if (!data.labs.length) {
+        listSig = "empty";
         list.replaceChildren(h("div", { class: "panel" }, h("p", { text: "No labs yet." }),
           h("a", { class: "btn btn-build", href: "#/build", text: "Build your first lab" })));
         detail.replaceChildren();
         return;
       }
-      list.replaceChildren(...data.labs.map((l) => h("a", { class: "lab-row", href: `#/labs/${encodeURIComponent(l.id)}`,
-        "aria-current": l.id === selected ? "true" : false },
-        h("span", { class: "id", text: l.id }), h("span", { class: `pill pill-${l.state.split(" ")[0]}`, text: l.state_label }),
-        h("span", { class: "sub", text: `${l.name ? l.name + ". " : ""}${plural(l.vms, "VM")}, 10.${l.number}.0.0/16${l.testing ? ", testing mode on" : ""}` }))));
+      // Only rebuild the list when it actually changed, so it doesn't churn every 8s.
+      const sig = JSON.stringify([selected, data.labs.map((l) => [l.id, l.state, l.state_label, l.name, l.vms, l.number, l.testing])]);
+      if (sig !== listSig) {
+        listSig = sig;
+        list.replaceChildren(...data.labs.map((l) => h("a", { class: "lab-row", href: `#/labs/${encodeURIComponent(l.id)}`,
+          "aria-current": l.id === selected ? "true" : false },
+          h("span", { class: "id", text: l.id }), h("span", { class: `pill pill-${l.state.split(" ")[0]}`, text: l.state_label }),
+          h("span", { class: "sub", text: `${l.name ? l.name + ". " : ""}${plural(l.vms, "VM")}, 10.${l.number}.0.0/16${l.testing ? ", testing mode on" : ""}` }))));
+      }
       if (!selected) { location.replace(`#/labs/${encodeURIComponent(data.labs[0].id)}`); }
     };
     await drawList();
@@ -908,6 +915,7 @@
     let toolbarFor = "";
     let statsStarted = false;
     let statsSig = null;    // skip re-rendering the live-stats panel when nothing changed
+    let headSig = null, panelsSig = null;   // same, for the header and the VM/tools panels
     let prevState = null;       // last seen lab.state, to catch the moment a build finishes
     let notifyAsked = false;    // only prompt for browser-notification permission once
     const baseTitle = document.title;
@@ -970,10 +978,14 @@
       }
       prevState = lab.state;
 
-      head.replaceChildren(
-        h("div", {}, h("h2", {}, lab.id, lab.name ? h("span", { class: "name", text: lab.name }) : null),
-          h("p", { class: "muted small", text: `Network 10.${lab.number}.0.0/16. Last built ${when(lab.last)}.${lab.testing ? " Testing mode is on." : ""}` })),
-        h("span", { class: `pill pill-${lab.state.split(" ")[0]}`, text: lab.state_label }));
+      const hs = `${lab.id}|${lab.name}|${lab.state_label}|${lab.state}|${lab.number}|${lab.last}|${lab.testing}`;
+      if (hs !== headSig) {
+        headSig = hs;
+        head.replaceChildren(
+          h("div", {}, h("h2", {}, lab.id, lab.name ? h("span", { class: "name", text: lab.name }) : null),
+            h("p", { class: "muted small", text: `Network 10.${lab.number}.0.0/16. Last built ${when(lab.last)}.${lab.testing ? " Testing mode is on." : ""}` })),
+          h("span", { class: `pill pill-${lab.state.split(" ")[0]}`, text: lab.state_label }));
+      }
 
       const deploying = lab.state === "DEPLOYING";
       // Only rebuild the buttons when the lab's state changes, so a half-confirmed click survives the refresh.
@@ -1008,6 +1020,23 @@
     };
 
     const drawPanels = (deploying) => {
+      // Always: start live stats once, and keep the build log current each poll.
+      if (lab.monitoring && !statsStarted && lab.vms.length && !deploying) {
+        statsStarted = true;
+        loadStats();
+        every(5000, () => { if (document.body.contains(box)) loadStats(); });
+      }
+      if (deploying && !logDetails.open) { logDetails.open = true; }
+      if (logDetails.open) loadLog();
+
+      // Panels only rebuild when their data changed, so the VM and tools tables
+      // don't churn (and lose scroll/hover) every 5s.
+      const sig = JSON.stringify([deploying,
+        lab.vms.map((v) => [v.name, v.ip, v.on, v.router, v.can_reset]),
+        lab.tools.map((t) => [t.label, t.url, t.username, t.password])]);
+      if (sig === panelsSig) return;
+      panelsSig = sig;
+
       if (deploying) {
         const n = lab.vms.length;
         deployBanner.replaceChildren(h("div", { class: "deploy-progress" },
@@ -1039,12 +1068,6 @@
           })))
         : h("p", { class: "muted", text: deploying ? "VMs appear here as Ludus creates them." : "No VMs. Rebuild to create them." }));
 
-      if (lab.monitoring && !statsStarted && lab.vms.length && !deploying) {
-        statsStarted = true;
-        loadStats();
-        every(5000, () => { if (document.body.contains(box)) loadStats(); });
-      }
-
       toolsPanel.hidden = !lab.tools.length;
       toolsPanel.replaceChildren(h("h3", { text: "Security tools" }),
         scrollTable(h("thead", {}, h("tr", {}, ["Tool", "Address", "Username", "Password"].map((t) => h("th", { text: t })))),
@@ -1053,9 +1076,6 @@
             h("td", { text: t.username }),
             h("td", {}, h("span", { class: "copyable", title: "Copy", onclick: () => copy(t.password), text: t.password })))))),
         h("p", { class: "help", text: "Connect with WireGuard first (see Connect). HTTPS tools use self-signed certificates, so your browser will warn once; CALDERA and GHOSTS are plain HTTP." }));
-
-      if (deploying && !logDetails.open) { logDetails.open = true; }
-      if (logDetails.open) loadLog();
     };
 
     function snapshotForm() {
@@ -1235,9 +1255,18 @@
     };
     logDetails.addEventListener("toggle", () => { if (logDetails.open) loadLog(); });
 
+    let tmplSig = null;
     const draw = async () => {
       let d;
       try { d = await api("GET", "/api/templates"); } catch (e) { table.replaceChildren(h("div", { class: "notice bad", text: e.message })); return; }
+      // Log stays current every poll; the table only rebuilds when a template's
+      // state changes (tickBars glides the build bars between polls), so the table
+      // and the "Add version" dropdown don't churn every 15s.
+      if (d.templates.some((t) => t.state === "building") && !logDetails.open) logDetails.open = true;
+      if (logDetails.open) loadLog();
+      const tsig = JSON.stringify([d.templates.map((t) => [t.template, t.state]), d.available.map((t) => t.template)]);
+      if (tsig === tmplSig) return;
+      tmplSig = tsig;
       const notBuilt = d.templates.filter((t) => t.state === "not built");
       const all = h("button", { class: "btn btn-build", type: "button", disabled: !notBuilt.length,
         text: notBuilt.length ? `Build ${plural(notBuilt.length, "template")} that ${notBuilt.length === 1 ? "isn't" : "aren't"} built` : "Everything is built or building" });
@@ -1261,8 +1290,6 @@
           h("p", { class: "muted", text: "Get a version ready before you need it. The lab builder also offers this when you pick a version that isn't here yet." }),
           h("div", { class: "inline-form" }, h("div", { class: "field" }, h("label", { for: "add-template", text: "Operating system" }), select), go));
       } else { add.hidden = true; }
-      if (d.templates.some((t) => t.state === "building") && !logDetails.open) logDetails.open = true;
-      if (logDetails.open) loadLog();
     };
     await draw();
     every(15000, () => { if (document.body.contains(table)) draw(); });
@@ -1310,10 +1337,16 @@
         h("p", { class: "muted", text: "Drive emulations by asking Claude in Claude Desktop (it uses the MCP tools), or from CALDERA's own UI — then work the blue side. Snapshot a range before a drill and revert after; reveal an operation's answer key once you've finished hunting to grade yourself." })),
       list));
 
+    let redSig = null;
     const draw = async () => {
       let d;
       try { d = await api("GET", "/api/red"); }
       catch (e) { list.replaceChildren(h("div", { class: "notice bad", text: e.message })); return; }
+      // Only rebuild when the red-side data changed, so a revealed answer key and
+      // the page generally don't get wiped every 15s.
+      const sig = JSON.stringify(d);
+      if (sig === redSig) return;
+      redSig = sig;
       const panels = [];
       if (!d.key_set) {
         panels.push(h("div", { class: "notice" }, icon("warning"),
