@@ -303,7 +303,7 @@ Re-running `setup.sh` is safe; do it after editing the catalogue.
 ## 4. Build a lab
 
 Open `https://<node-ip>:8443` in your browser — or, on the same network, the
-friendlier `https://citadel.local:8443` (the node advertises that name over mDNS,
+friendlier `https://bastion.local:8443` (the node advertises that name over mDNS,
 no DNS server or client setup needed; most Android browsers are the exception and
 still want the IP). The name is in the certificate too. Your browser shows a
 certificate warning the first time (the GUI signs its own certificate); accept it
@@ -312,7 +312,7 @@ certificate, see [Trusting the site on your devices](#trusting-the-site-on-your-
 Sign in with your Ludus admin's Proxmox username and password (`setup.sh` prints
 the name), or with `root`.
 
-> The `citadel.local` name is set by `MDNS_NAME` near the top of `setup.sh` —
+> The `bastion.local` name is set by `MDNS_NAME` near the top of `setup.sh` —
 > change it there if you'd like a different one, then re-run setup.
 
 1. Pick a lab.

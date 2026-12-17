@@ -19,7 +19,7 @@ WEB_USER=ludus-lab
 WEB_HOME=/var/lib/ludus-lab
 WEB_ETC=/etc/ludus-lab
 WEB_PORT=8443
-MDNS_NAME=citadel.local   # friendly LAN hostname for the GUI (https://citadel.local:8443); change to taste
+MDNS_NAME=bastion.local   # friendly LAN hostname for the GUI (https://bastion.local:8443); change to taste
 WEB_UNIT=/etc/systemd/system/ludus-lab-web.service
 LUDUS_DIR=/opt/ludus
 # Roles for the security tooling add-ons.
