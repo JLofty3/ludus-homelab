@@ -91,6 +91,8 @@
     phone: [["rect", { x: 7, y: 2.5, width: 10, height: 19, rx: 2 }], ["path", { d: "M11 18.5h2" }]],
     people: [["circle", { cx: 8, cy: 8, r: 2.6 }], ["circle", { cx: 16, cy: 8, r: 2.6 }],
       ["path", { d: "M3.5 19v-1a4 4 0 014-4h1a4 4 0 013.4 1.9M12.6 15.9A4 4 0 0115.5 14h1a4 4 0 014 4v1" }]],
+    info: [["circle", { cx: 12, cy: 12, r: 9 }], ["path", { d: "M12 11v5.5" }], ["circle", { cx: 12, cy: 7.8, r: 1, fill: "currentColor", stroke: "none" }]],
+    chip: [["rect", { x: 6, y: 6, width: 12, height: 12, rx: 1.5 }], ["rect", { x: 9.5, y: 9.5, width: 5, height: 5, rx: 0.8 }], ["path", { d: "M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2" }]],
   };
 
   function icon(name, cls) {
@@ -170,7 +172,8 @@
     if (kind === "windows") return logo("windows", "k-windows");
     if (kind === "kali") return logo("kali", "k-kali");
     if (kind === "tool") return icon("tool", "k-tool");
-    return logo(vm.template ? osKey(vm.template) : "linux", "k-linux");
+    const distro = vm.template ? osKey(vm.template) : (vm.family ? osKey(vm.family) : "linux");
+    return logo(distro, "k-linux");
   }
   const ADDON_LOGO = { elastic: "elastic", wazuh: "wazuh", velociraptor: "velociraptor",
     arkime: "arkime", caldera: "caldera", atomic: "atomic", sysmon: "sysmon",
@@ -284,6 +287,22 @@
   }
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  // Animate a number from 0 to `to` (ease-out). Jumps straight to the value when
+  // the viewer prefers reduced motion. Keeps tabular figures from jittering width.
+  function countUp(el, to, suffix, decimals) {
+    to = Number(to) || 0; suffix = suffix || ""; const dp = decimals || 0;
+    const fmt = (n) => (dp ? n.toFixed(dp) : Math.round(n).toLocaleString()) + suffix;
+    if (reducedMotion() || !to) { el.textContent = fmt(to); return; }
+    const dur = 850, t0 = performance.now();
+    const tick = (t) => {
+      const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+      el.textContent = fmt(to * e);
+      if (k < 1) requestAnimationFrame(tick); else el.textContent = fmt(to);
+    };
+    requestAnimationFrame(tick);
+  }
 
   // Poll a background job (long actions like snapshots/testing/delete run in the
   // background so the request returns at once). Resolves with the finished job, or
@@ -423,7 +442,8 @@
         link("#/templates", "Templates", "templates", "stack"), link("#/connect", "Connect", "connect", "connect"),
         state.admin ? link("#/red", "Red", "red", "spark") : null,
         state.admin ? link("#/people", "People", "people", "people") : null,
-        link("#/updates", "Updates", "updates", "download")),
+        link("#/updates", "Updates", "updates", "download"),
+        link("#/about", "About", "about", "info")),
       h("div", { class: "host-meters" }, cpuMeter, memMeter, diskMeter, vmStat, upStat),
       themeToggle(),
       h("div", { class: "who" }, h("span", { class: "who-name", text: state.user }),
@@ -502,6 +522,7 @@
     else if (section === "red") viewRed();
     else if (section === "connect") viewConnect();
     else if (section === "updates") viewUpdates();
+    else if (section === "about") viewAbout();
     else viewBuild();
     refreshStatus();
     every(30000, refreshStatus);
@@ -972,6 +993,69 @@
     if (selected) labDetail(selected, detail);
   }
 
+  // The stages a Ludus deploy moves through, for the build HUD.
+  const DEPLOY_STAGES = [
+    { label: "Preparing", ico: "cpu" },
+    { label: "Creating VMs", ico: "server" },
+    { label: "Configuring", ico: "spark" },
+    { label: "Finalizing", ico: "check" },
+  ];
+
+  // Work out which stage a build is on, and a plain-language "now" line, from the
+  // VM list plus the tail of the Ludus/Ansible log (which VMs exist and are on,
+  // and the most recent Ansible PLAY/TASK). Best-effort and defensive.
+  function parseDeploy(text, lab) {
+    const vms = lab.vms || [];
+    const up = vms.filter((v) => v.on).length, total = vms.length;
+    const lines = String(text || "").split("\n");
+    let taskIdx = -1, recapIdx = -1, task = null;
+    for (let i = lines.length - 1, stop = Math.max(0, lines.length - 600); i >= stop; i--) {
+      if (recapIdx < 0 && /PLAY RECAP/.test(lines[i])) recapIdx = i;
+      if (taskIdx < 0) { const m = lines[i].match(/TASK \[([^\]]+)\]/); if (m) { taskIdx = i; task = m[1].trim(); } }
+      if (taskIdx >= 0 && recapIdx >= 0) break;
+    }
+    let stage;
+    if (lab.state === "SUCCESS") stage = 3;
+    else if (recapIdx > taskIdx && recapIdx >= 0) stage = 3;   // between/after plays
+    else if (taskIdx >= 0) stage = 2;
+    else if (total > 0) stage = 1;
+    else stage = 0;
+    let activity;
+    if (stage === 2 && task) {
+      const parts = task.split(" : ");
+      activity = (parts.length > 1 ? parts.slice(1).join(" : ") : task).trim();
+      if (/gathering facts/i.test(activity)) activity = "Connecting to the VMs";
+    } else {
+      activity = ["Validating the configuration and preparing templates",
+        total ? `Cloning and starting virtual machines — ${up} of ${total} up` : "Cloning templates and creating virtual machines",
+        "Configuring the machines with Ansible",
+        "Finishing up and taking a final snapshot"][stage];
+    }
+    return { stage, activity, up, total };
+  }
+
+  // The sleek build HUD: a stage pipeline, a live "now" line and VM chips.
+  function deployHud(id, lab, d) {
+    const pipe = [];
+    DEPLOY_STAGES.forEach((s, i) => {
+      const cls = i < d.stage ? "is-done" : i === d.stage ? "is-active" : "is-todo";
+      pipe.push(h("div", { class: "dp-stage " + cls }, icon(i < d.stage ? "check" : s.ico), h("span", { text: s.label })));
+      if (i < DEPLOY_STAGES.length - 1) pipe.push(h("div", { class: "dp-conn" + (i < d.stage ? " is-done" : "") }));
+    });
+    const vms = lab.vms || [];
+    const chips = vms.slice(0, 14).map((v) => h("span", { class: "dp-vm" + (v.on ? " is-on" : "") },
+      h("span", { class: "dot" + (v.on ? " on" : "") }), vmIcon(v),
+      h("span", { text: (v.name || "").replace(id + "-", "") })));
+    return h("div", { class: "deploy-hud" },
+      h("div", { class: "dp-head" }, h("span", { class: "spinner" }), h("span", { text: `Building ${id}` }),
+        h("span", { class: "dp-pct", text: `stage ${Math.min(d.stage + 1, 4)} of 4` })),
+      h("div", { class: "deploy-pipe" }, ...pipe),
+      h("div", { class: "deploy-now" }, h("span", { class: "dp-pulse" }),
+        h("span", {}, h("span", { class: "dp-now-label", text: "Now " }), h("b", { text: d.activity }))),
+      vms.length ? h("div", { class: "deploy-vms" }, ...chips,
+        h("span", { class: "dp-count", text: `${d.up} / ${d.total} up` })) : null);
+  }
+
   async function labDetail(id, box) {
     const enc = encodeURIComponent(id);
     const head = h("div", { class: "detail-head" });
@@ -982,7 +1066,7 @@
     const statsPanel = h("div", { class: "panel", hidden: true });
     const toolsPanel = h("div", { class: "panel" });
     const logBox = h("pre", { class: "log", tabindex: "0", "aria-label": "Build log" });
-    const logDetails = h("details", { class: "panel" }, h("summary", {}, h("h3", { text: "Build log" })), logBox);
+    const logDetails = h("details", { class: "panel" }, h("summary", {}, h("h3", { text: "Full build log" })), logBox);
     const errorsBox = h("pre", { class: "log", hidden: true });
     box.replaceChildren(head, toolbar, deployBanner, extra, vmsPanel, statsPanel, toolsPanel, logDetails, errorsBox);
     let lab = null;
@@ -992,6 +1076,8 @@
     let headSig = null, panelsSig = null;   // same, for the header and the VM/tools panels
     let prevState = null;       // last seen lab.state, to catch the moment a build finishes
     let notifyAsked = false;    // only prompt for browser-notification permission once
+    let lastLog = "";           // most recent build-log text (feeds the staged HUD)
+    let deploySig = null;       // skip rebuilding the build HUD when nothing changed
     const baseTitle = document.title;
 
     // Alert when a build we're watching finishes, so you don't have to babysit the
@@ -1016,15 +1102,33 @@
       }
     };
 
+    // Fetch the build log once per poll; cache it, refresh the raw-log box when
+    // it's open, and hand the text back to the staged HUD.
     const loadLog = async () => {
-      try {
-        const r = await api("GET", `/api/labs/${enc}/log`);
+      let text = lastLog;
+      try { const r = await api("GET", `/api/labs/${enc}/log`); text = r.text || ""; lastLog = text; }
+      catch (e) { if (logDetails.open && !lastLog) logBox.textContent = e.message; }
+      if (logDetails.open) {
         const atBottom = logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 40;
-        logBox.textContent = r.text || "Nothing logged yet.";
+        logBox.textContent = text || "Nothing logged yet.";
         if (atBottom) logBox.scrollTop = logBox.scrollHeight;
-      } catch (e) { logBox.textContent = e.message; }
+      }
+      return text;
     };
     logDetails.addEventListener("toggle", () => { if (logDetails.open) loadLog(); });
+
+    // The sleek build HUD leads during a deploy; it rebuilds only when the stage,
+    // the "now" line or the VM power-state actually changes, so its animations run
+    // uninterrupted between polls.
+    const renderDeploy = async () => {
+      const text = await loadLog();
+      if (!lab || lab.state !== "DEPLOYING") { deployBanner.replaceChildren(); deploySig = null; return; }
+      const d = parseDeploy(text, lab);
+      const sig = `${d.stage}|${d.activity}|${d.up}|${d.total}`;
+      if (sig === deploySig) return;
+      deploySig = sig;
+      deployBanner.replaceChildren(deployHud(id, lab, d));
+    };
 
     const run = (button, action, extraBody, busy) => act(button, async () => {
       const r = await api("POST", `/api/labs/${enc}/action`, Object.assign({ action }, extraBody || {}));
@@ -1100,8 +1204,10 @@
         loadStats();
         every(5000, () => { if (document.body.contains(box)) loadStats(); });
       }
-      if (deploying && !logDetails.open) { logDetails.open = true; }
-      if (logDetails.open) loadLog();
+      // The staged build HUD leads during a deploy and refreshes every poll; the
+      // raw log stays collapsed but available. Off-deploy, keep an open log current.
+      if (deploying) renderDeploy();
+      else { deployBanner.replaceChildren(); deploySig = null; if (logDetails.open) loadLog(); }
 
       // Panels only rebuild when their data changed, so the VM and tools tables
       // don't churn (and lose scroll/hover) every 5s.
@@ -1111,16 +1217,6 @@
       if (sig === panelsSig) return;
       panelsSig = sig;
 
-      if (deploying) {
-        const n = lab.vms.length;
-        deployBanner.replaceChildren(h("div", { class: "deploy-progress" },
-          h("div", { class: "dp-head" }, icon("spark"), h("span", { text: "Building this lab…" })),
-          h("div", { class: "progress" }, h("span")),
-          h("p", { class: "dp-sub", text: n ? `${plural(n, "VM")} so far. Ludus clones and configures each one in turn; the log below updates live.`
-            : "Ludus is setting up the range. VMs appear here as they're created, and the log below updates live." })));
-      } else {
-        deployBanner.replaceChildren();
-      }
       const canReset = lab.vms.some((v) => v.can_reset);
       const cols = canReset ? ["VM", "IP", "Power", "Password"] : ["VM", "IP", "Power"];
       vmsPanel.replaceChildren(h("h3", { text: "VMs" }), lab.vms.length
@@ -1829,6 +1925,67 @@
           h("li", {}, "After that, ", h("code", { text: "sudo lab-update" }), " does everything.")));
     }
     panel.replaceChildren(...rows);
+  }
+
+  // ---------------------------------------------------------------- about
+  async function viewAbout() {
+    const hero = h("div", { class: "panel about-hero reveal" }, loadingBar("Loading…"));
+    const specs = h("div", { class: "spec-grid" });
+    const counts = h("div", { class: "spec-grid counts-grid" });
+    shell("about", h("div", { class: "detail about" },
+      h("h1", {}, icon("info"), " About"),
+      hero,
+      h("section", {}, h("h3", { class: "about-sub", text: "At a glance" }), counts),
+      h("section", {}, h("h3", { class: "about-sub", text: "Node specifications" }), specs),
+      h("p", { class: "help", text: "Node figures are read live from Proxmox, so they follow a hardware upgrade on their own — add RAM or storage and the totals here (and the bars in the top bar) update by themselves." })));
+
+    let a;
+    try { a = await api("GET", "/api/about"); }
+    catch (e) { hero.replaceChildren(h("div", { class: "notice bad", text: e.message })); return; }
+    const app = a.app || {}, node = a.node || {}, c = a.counts || {}, t = c.templates || {};
+
+    hero.replaceChildren(
+      h("div", { class: "about-mark" }, h("img", { src: "/static/bastion-mark.svg", alt: "", width: "76", height: "84" })),
+      h("div", { class: "about-id" },
+        h("div", { class: "about-word", text: app.name || "BASTION" }),
+        h("div", { class: "about-tag", text: "Cyber-range mission control for your Proxmox node" }),
+        h("div", { class: "about-meta" },
+          h("span", { class: "pill pill-SUCCESS", text: "v" + (app.version || "?") }),
+          app.build ? h("span", { class: "about-build", text: "build " + app.build }) : null,
+          h("span", { class: "about-build", text: app.channel === "git" ? "git channel" : "manual install" }))));
+
+    const stat = (glyph, label, value, suffix) => {
+      const v = h("div", { class: "count-value" }, "0");
+      countUp(v, value || 0, suffix || "");
+      return h("div", { class: "count-card" }, h("div", { class: "count-ico" }, icon(glyph)), v, h("div", { class: "count-label", text: label }));
+    };
+    counts.replaceChildren(
+      stat("grid", "Labs", c.labs || 0),
+      node.running_vms != null ? stat("server", "VMs running", node.running_vms) : null,
+      stat("stack", "Templates ready", t.ready || 0),
+      node.ram_total != null ? stat("ram", "Total memory", node.ram_total, " GB") : null);
+
+    const spec = (glyph, label, value, sub) => (value == null || value === "") ? null :
+      h("div", { class: "spec" }, h("div", { class: "spec-ico" }, icon(glyph)),
+        h("div", { class: "spec-body" }, h("div", { class: "spec-label", text: label }),
+          h("div", { class: "spec-value", text: String(value) }),
+          sub ? h("div", { class: "spec-sub", text: sub }) : null));
+    const cpu = node.cpu_model ? node.cpu_model.replace(/\((R|TM)\)/g, "").replace(/\b(CPU|Processor)\b/g, "").replace(/\s+/g, " ").trim() : null;
+    const cpuSub = [node.cpu_cores ? node.cpu_cores + " threads" : null,
+      node.cpu_sockets > 1 ? node.cpu_sockets + " sockets" : null,
+      node.cpu_mhz ? Math.round(Number(node.cpu_mhz)) + " MHz" : null].filter(Boolean).join(" · ");
+    const items = [
+      spec("server", "Node", node.name),
+      spec("stack", "Proxmox VE", node.pve_version ? "v" + node.pve_version : null),
+      spec("chip", "Kernel", node.kernel),
+      spec("cpu", "Processor", cpu, cpuSub || null),
+      spec("ram", "Memory", node.ram_total != null ? node.ram_total + " GB" : null, node.ram_available != null ? node.ram_available + " GB free" : null),
+      spec("disk", "VM storage", node.storage_total != null ? node.storage_total + " GB" : null,
+        node.storage_pool ? `pool “${node.storage_pool}”` + (node.storage_available != null ? ` · ${node.storage_available} GB free` : "") : null),
+      spec("clock", "Uptime", node.uptime ? fmtUptime(node.uptime).replace(/^up /, "") : null),
+    ].filter(Boolean);
+    specs.replaceChildren(...(items.length ? items
+      : [h("p", { class: "muted", text: `Node monitoring is off, so detailed specs aren't available. This node is ${node.name || "unknown"}.` })]));
   }
 
   // ---------------------------------------------------------------- first run

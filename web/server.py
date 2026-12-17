@@ -364,6 +364,11 @@ def pve_node_status():
     return CACHE.get("pve:status", 4, lambda: pve_request("GET", f"/nodes/{pve_node()}/status") or {})
 
 
+def pve_version():
+    """Proxmox VE manager version, e.g. {'version': '8.2.2', 'release': '8.2'}."""
+    return CACHE.get("pve:version", 3600, lambda: pve_request("GET", "/version") or {})
+
+
 def pve_vm_pool():
     """Usage of the datastore Ludus deploys VMs to, as {total, used, avail}."""
     def load():
@@ -449,6 +454,72 @@ def update_info():
             info["latest"] = latest
             info["newer"] = _parse_version(latest) > _parse_version(core.VERSION)
     return info
+
+
+def _git_build():
+    """Short commit the install was built from, read straight from .git (no git
+    binary needed). None when this isn't a Git checkout."""
+    src = os.path.dirname(HERE)
+    def load():
+        try:
+            head = open(os.path.join(src, ".git", "HEAD")).read().strip()
+        except OSError:
+            return None
+        if head.startswith("ref:"):
+            ref = head[4:].strip()
+            try:
+                return open(os.path.join(src, ".git", ref)).read().strip()[:9]
+            except OSError:
+                pass
+            try:
+                for line in open(os.path.join(src, ".git", "packed-refs")):
+                    line = line.strip()
+                    if line and not line.startswith(("#", "^")) and line.endswith(ref):
+                        return line.split()[0][:9]
+            except OSError:
+                pass
+            return None
+        return head[:9] or None   # detached HEAD
+    return CACHE.get("build-sha", 3600, load)
+
+
+def about_info():
+    """Node specs, Proxmox version and build info for the About page. Node
+    figures come live from Proxmox, so they track a hardware upgrade on their own."""
+    counts = {"ready": 0, "building": 0, "not built": 0}
+    for s in template_states().values():
+        counts[s] = counts.get(s, 0) + 1
+    total, avail = core.host_memory_gb()
+    node = {"name": pve_node(), "monitoring": pve_enabled(), "ram_total": total, "ram_available": avail}
+    if pve_enabled():
+        try:
+            st = pve_node_status() or {}
+            ci = st.get("cpuinfo") or {}
+            node.update({
+                "pve_version": (pve_version() or {}).get("version"),
+                "kernel": st.get("kversion") or (st.get("current-kernel") or {}).get("release"),
+                "cpu_model": ci.get("model"), "cpu_cores": ci.get("cpus") or ci.get("cores"),
+                "cpu_sockets": ci.get("sockets"), "cpu_mhz": ci.get("mhz"),
+                "uptime": st.get("uptime")})
+        except (ProxmoxError, ValueError, TypeError):
+            pass
+        try:
+            pool = pve_vm_pool()
+            if pool and pool.get("total"):
+                gb = 1024 ** 3
+                node["storage_pool"] = pool.get("name")
+                node["storage_total"] = round(pool["total"] / gb, 1)
+                node["storage_available"] = round((pool.get("avail") or 0) / gb, 1)
+        except ProxmoxError:
+            pass
+        try:
+            qvms = CACHE.get("pve:qemu", 5, lambda: pve_request("GET", f"/nodes/{pve_node()}/qemu") or [])
+            node["running_vms"] = sum(1 for v in qvms if v.get("status") == "running")
+        except ProxmoxError:
+            pass
+    return {"app": {"name": "BASTION", "version": core.VERSION, "build": _git_build(),
+                    "channel": "git" if LAB_UPDATE_GIT else "manual"},
+            "node": node, "counts": {"labs": len(ranges()), "templates": counts}}
 
 
 def trigger_update():
@@ -1464,6 +1535,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         ("POST", r"/api/templates/build", "templates_build", True),
         ("GET", r"/api/wireguard", "wireguard", True),
         ("GET", r"/api/updates", "updates", True),
+        ("GET", r"/api/about", "about", True),
         ("GET", r"/api/cert", "cert", True),
         ("GET", r"/api/mcp", "mcp", True),
         ("GET", r"/api/red", "red", True),
@@ -1613,6 +1685,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def api_updates(self, user):
         self._json(200, update_info())
+
+    def api_about(self, user):
+        self._json(200, about_info())
 
     def api_cert(self, user):
         self._json(200, cert_info())
