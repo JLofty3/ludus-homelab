@@ -978,22 +978,30 @@ def lab_stats(lab_id):
     if not pve_enabled():
         return {"enabled": False, "vms": []}
     out = []
+    metrics_error = None
     for vmid, v in sorted(pve_lab_vmids(lab_id).items()):
+        # Ludus is the source of truth for power - the same field the VM table
+        # shows - so the two panels can never contradict each other. Proxmox only
+        # layers on the live resource metrics, when the monitoring token can read
+        # them. If it can't, we say so rather than claiming a running VM is off.
+        on = bool(v.get("poweredOn"))
+        base = {"id": vmid, "name": v.get("name"), "on": on}
         try:
             st = _vm_status_retry(vmid)
-            rec = {"id": vmid, "name": v.get("name"), "status": st.get("status"),
-                   "cpu": st.get("cpu"), "cpus": st.get("cpus"), "mem": st.get("mem"),
-                   "maxmem": st.get("maxmem"), "maxdisk": st.get("maxdisk"), "uptime": st.get("uptime"),
-                   "netin": st.get("netin"), "netout": st.get("netout"), "agent": bool(st.get("agent"))}
+            rec = {**base, "status": st.get("status"), "cpu": st.get("cpu"), "cpus": st.get("cpus"),
+                   "mem": st.get("mem"), "maxmem": st.get("maxmem"), "maxdisk": st.get("maxdisk"),
+                   "uptime": st.get("uptime"), "netin": st.get("netin"), "netout": st.get("netout"),
+                   "agent": bool(st.get("agent")), "metrics": True}
             _LAST_VM_STAT[vmid] = rec
             out.append(rec)
-        except ProxmoxError:
-            # Still failing after a retry: reuse the last good reading rather than
-            # flapping to "unknown". A later poll corrects it once Proxmox responds.
+        except ProxmoxError as exc:
+            metrics_error = metrics_error or str(exc)
             prev = _LAST_VM_STAT.get(vmid)
-            out.append(dict(prev, name=v.get("name")) if prev
-                       else {"id": vmid, "name": v.get("name"), "status": "unknown"})
-    return {"enabled": True, "vms": out}
+            if prev and on:
+                out.append({**prev, "name": v.get("name"), "on": True})   # reuse last good numbers
+            else:
+                out.append({**base, "status": "running" if on else "stopped", "metrics": False})
+    return {"enabled": True, "vms": out, "metrics_error": metrics_error}
 
 
 def reset_os_password(lab_id, vmid, username, password):

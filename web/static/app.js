@@ -1323,29 +1323,36 @@
       statsPanel.hidden = false;
       // Only rebuild when something actually changed, so the panel doesn't flicker
       // or replay its bar animations every 5s.
-      const sig = JSON.stringify(s.vms.map((v) => [v.name, v.status,
+      // Metrics are present only when the VM is on AND Proxmox returned figures.
+      const hasMetrics = (v) => !!v.on && v.cpu != null;
+      const sig = JSON.stringify([s.metrics_error || "", s.vms.map((v) => [v.name, !!v.on, hasMetrics(v),
         v.cpu != null ? Math.round(v.cpu * 100) : null,
-        (v.mem && v.maxmem) ? Math.round((v.mem / v.maxmem) * 100) : null]));
+        (v.mem && v.maxmem) ? Math.round((v.mem / v.maxmem) * 100) : null])]);
       if (sig === statsSig) return;
       statsSig = sig;
       const rows = s.vms.map((v) => {
-        const running = v.status === "running";
-        const cpuPct = running && v.cpu != null ? Math.round(v.cpu * 100) : null;
-        const memPct = running && v.mem && v.maxmem ? Math.round((v.mem / v.maxmem) * 100) : null;
-        return h("div", { class: "stat-row" + (running ? "" : " is-off") },
-          h("div", { class: "stat-name" }, h("b", { text: v.name }),
-            h("span", { class: "muted small", text: running ? `up ${dur(v.uptime)}` : (v.status || "stopped") })),
-          running
+        const on = !!v.on;                 // power comes from Ludus, like the VM table
+        const metrics = hasMetrics(v);
+        const cpuPct = metrics && v.cpu != null ? Math.round(v.cpu * 100) : null;
+        const memPct = metrics && v.mem && v.maxmem ? Math.round((v.mem / v.maxmem) * 100) : null;
+        return h("div", { class: "stat-row" + (on ? "" : " is-off") },
+          h("div", { class: "stat-name" }, h("span", { class: "dot" + (on ? " on" : "") }), h("b", { text: v.name }),
+            h("span", { class: "muted small", text: on ? (metrics ? `up ${dur(v.uptime)}` : "running") : "powered off" })),
+          metrics
             ? h("div", { class: "stat-metrics" },
                 minibar("CPU", cpuPct, cpuPct == null ? "-" : `${cpuPct}%`),
                 minibar("RAM", memPct, memPct == null ? "-" : `${bytes(v.mem)} / ${bytes(v.maxmem)}`),
                 h("div", { class: "stat-net muted small" }, `↓ ${bytes(v.netin)}   ↑ ${bytes(v.netout)}`))
-            : h("div", { class: "stat-metrics muted small" }, "Powered off"));
+            : h("div", { class: "stat-metrics muted small", text: on ? "Live metrics unavailable" : "Powered off" }));
       });
-      statsPanel.replaceChildren(
-        h("div", { class: "detail-head" }, h("h3", {}, icon("activity"), "Live stats"),
-          h("span", { class: "muted small", text: "every 5s" })),
-        h("div", { class: "stats" }, ...rows));
+      const children = [h("div", { class: "detail-head" }, h("h3", {}, icon("activity"), "Live stats"),
+        h("span", { class: "muted small", text: "every 5s" }))];
+      if (s.metrics_error) {
+        children.push(h("div", { class: "notice warn small" },
+          `Power state is read from Ludus. Live resource metrics are unavailable right now (${s.metrics_error}) \u2014 if this keeps up, re-run setup.sh on the node to refresh the Proxmox monitoring token.`));
+      }
+      children.push(h("div", { class: "stats" }, ...rows));
+      statsPanel.replaceChildren(...children);
     };
 
     function resetForm(v) {
