@@ -209,6 +209,22 @@
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   }
 
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // Poll a background job (long actions like snapshots/testing/delete run in the
+  // background so the request returns at once). Resolves with the finished job, or
+  // null if it was abandoned (navigated away) or ran past the cap.
+  async function waitForJob(jobId, alive) {
+    for (let i = 0; i < 900; i++) {   // ~30 min at 2s
+      await sleep(2000);
+      if (alive && !alive()) return null;
+      let j;
+      try { j = await api("GET", `/api/jobs/${encodeURIComponent(jobId)}`); } catch { continue; }
+      if (j.status !== "running") return j;
+    }
+    return null;
+  }
+
   function toast(message, kind) {
     const t = h("div", { class: "toast" + (kind === "bad" ? " bad" : ""), text: message });
     toasts.append(t);
@@ -931,6 +947,10 @@
     const run = (button, action, extraBody, busy) => act(button, async () => {
       const r = await api("POST", `/api/labs/${enc}/action`, Object.assign({ action }, extraBody || {}));
       toast(r.message);
+      if (r.job) {   // long action running in the background - wait for the result
+        const done = await waitForJob(r.job, () => document.body.contains(box));
+        if (done && done.message) toast(done.message, done.status === "error" ? "bad" : undefined);
+      }
       await draw();
     }, busy);
 

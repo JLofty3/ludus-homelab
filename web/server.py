@@ -998,6 +998,56 @@ def snapshots_payload(lab_id):
     return {"snapshots": sorted(grouped.values(), key=lambda g: -g["time"])}
 
 
+# Long actions (power, testing mode, snapshots, delete) can run for minutes on the
+# node - snapshotting or reverting every VM especially. Running them inline would
+# hold the HTTP request open that whole time, and the browser drops a connection
+# held that long ("Can't reach the lab builder"). So these run in a background job
+# and the UI polls for the result. Quick, already-async Ludus calls (deploy/abort)
+# and the password resets stay inline.
+_JOBS = {}
+_JOBS_LOCK = threading.Lock()
+_ASYNC_ACTIONS = {"power_on", "power_off", "testing_start", "testing_stop",
+                  "snapshot_create", "snapshot_revert", "delete"}
+_ACTION_VERB = {"power_on": "Powering on", "power_off": "Powering off",
+                "testing_start": "Starting testing mode", "testing_stop": "Stopping testing mode",
+                "snapshot_create": "Taking the snapshot", "snapshot_revert": "Rolling back",
+                "delete": "Deleting the lab"}
+
+
+def _prune_jobs():
+    cutoff = time.time() - 1800
+    for jid in [j for j, v in _JOBS.items() if v.get("status") != "running" and v.get("ts", 0) < cutoff]:
+        _JOBS.pop(jid, None)
+
+
+def start_job(args, timeout):
+    """Run a ludus command in the background; return a job id the UI can poll."""
+    job_id = secrets.token_hex(8)
+    with _JOBS_LOCK:
+        _prune_jobs()
+        _JOBS[job_id] = {"status": "running", "message": "", "ts": time.time()}
+
+    def work():
+        try:
+            status, message = "done", core.result_message(core.run(args, timeout))
+        except core.LudusError as exc:
+            status, message = "error", str(exc)
+        except Exception as exc:   # noqa: BLE001 - surface anything else to the UI too
+            status, message = "error", f"Unexpected error: {exc}"
+        CACHE.drop("ranges")
+        with _JOBS_LOCK:
+            _JOBS[job_id].update(status=status, message=message, ts=time.time())
+
+    threading.Thread(target=work, daemon=True).start()
+    return job_id
+
+
+def job_status(job_id):
+    with _JOBS_LOCK:
+        j = _JOBS.get(job_id)
+        return dict(j) if j else {"status": "unknown", "message": "That job is no longer tracked."}
+
+
 def lab_action(lab_id, body):
     check_lab_id(lab_id)
     action = body.get("action")
@@ -1034,6 +1084,10 @@ def lab_action(lab_id, body):
                                      str(body.get("username") or ""), str(body.get("password") or ""))
     else:
         raise ApiError(400, "Unknown action.")
+    if action in _ASYNC_ACTIONS:
+        job_id = start_job(args, timeout)
+        return {"message": f"{_ACTION_VERB.get(action, 'Working')} - this runs in the background.",
+                "job": job_id}
     try:
         message = core.result_message(core.run(args, timeout))
     except core.LudusError as exc:
@@ -1404,6 +1458,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         ("POST", r"/api/update", "update", True),
         ("POST", r"/api/refresh", "refresh", True),
         ("POST", r"/api/reset", "reset", True),
+        ("GET", r"/api/jobs/(?P<job_id>[0-9a-f]+)", "job", True),
     ]
 
     def _api(self, method, path):
@@ -1614,6 +1669,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def api_lab_action(self, user, id):
         self._json(200, lab_action(id, self._body()))
+
+    def api_job(self, user, job_id):
+        self._json(200, job_status(job_id))
 
     def api_templates(self, user):
         self._json(200, templates_payload())
