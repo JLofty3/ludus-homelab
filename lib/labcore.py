@@ -18,7 +18,7 @@ import tempfile
 
 import yaml
 
-VERSION = "1.21.10"
+VERSION = "1.21.11"
 LUDUS = os.environ.get("LUDUS_BIN", "ludus")
 KEY_FILES = [p for p in (os.environ.get("LAB_KEY_FILE"), "/root/.config/ludus-lab/env", "/etc/ludus-lab/env") if p]
 DEFAULT_ROUTER_TEMPLATE = "debian-13-x64-server-template"
@@ -1476,6 +1476,10 @@ ADDONS = [
                "Reader) on every Windows endpoint except the DC, with Chocolatey, so machines look "
                "like real user workstations - realistic process telemetry for detection and real apps "
                "for GHOSTS to drive. No server VM. The package list is editable in the role."},
+    {"key": "wallpaper", "title": "Branded range wallpaper", "ram": 0, "requires_windows": True,
+     "detail": "Generates a per-range, domain-branded desktop wallpaper (enterprise/cyber style) on "
+               "every Windows endpoint and forces it for all users, so each range looks distinct. The "
+               "domain name is baked in at build time; colours and strapline are editable in the role."},
     {"key": "dfir", "title": "DFIR analyst workstation", "ram": 6,
      "detail": "A Windows VM with Eric Zimmerman's tools, Hayabusa, Chainsaw, Volatility 3, Sysinternals and Wireshark."},
     {"key": "ghosts", "title": "GHOSTS user activity", "ram": 6, "requires_windows": True,
@@ -1677,6 +1681,16 @@ def apply_addons(cfg, keys, dfir_template=None):
         for vm in endpoints:
             if os_family(vm.get("template")) == "windows" and not is_dc(vm):
                 add_role(vm, "homelab.homelab_choco_software")
+
+    if "wallpaper" in keys:
+        # A per-range branded wallpaper on every Windows box (the DC included, so the
+        # whole range looks consistent). Pass this range's domain so the image shows
+        # its name; the role self-detects on-box when it's left empty.
+        dom = next((v["domain"]["fqdn"] for v in vms(cfg)
+                    if isinstance(v.get("domain"), dict) and v["domain"].get("fqdn")), "")
+        for vm in endpoints:
+            if os_family(vm.get("template")) == "windows":
+                add_role(vm, "homelab.homelab_wallpaper", role_vars={"homelab_wallpaper_domain": dom})
 
     if "ghosts" in keys and windows_endpoints(cfg):
         server = tool_server("ghosts", "ubuntu-24.04-x64-server-template", vlan, 13, 6, 4,

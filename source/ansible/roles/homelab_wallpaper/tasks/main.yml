@@ -1,0 +1,19 @@
+---
+- name: Create the wallpaper folder
+  ansible.windows.win_file:
+    path: C:\ProgramData\RangeWallpaper
+    state: directory
+
+- name: Copy the wallpaper generator
+  ansible.windows.win_copy:
+    src: Set-RangeWallpaper.ps1
+    dest: C:\ProgramData\RangeWallpaper\Set-RangeWallpaper.ps1
+
+- name: Generate and apply the range wallpaper
+  ansible.windows.win_shell: >-
+    & 'C:\ProgramData\RangeWallpaper\Set-RangeWallpaper.ps1'
+    -Domain '{{ homelab_wallpaper_domain | default("", true) }}'
+    -Tagline '{{ homelab_wallpaper_tagline | default("SECURE NETWORK  |  AUTHORIZED ACCESS ONLY", true) }}'
+  register: homelab_wallpaper_out
+  changed_when: true
+  failed_when: false

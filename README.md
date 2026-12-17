@@ -151,6 +151,7 @@ reach the tools.
 | **Velociraptor** | Debian VM, 4 GB; the community **Artifact Exchange** is imported on deploy | Windows, Debian, Ubuntu (no Rocky client exists) | `https://10.x.50.12:8889`, `admin` / `password` |
 | **Sysmon logging** | nothing extra | Windows | Rich Windows logging, fed into whichever SIEM you add (see below) |
 | **Realistic endpoint software** | nothing extra | Windows (never the DC) | Common user apps via Chocolatey — Chrome, Firefox, 7-Zip, Notepad++, VLC, PuTTY, Adobe Reader; package list editable in the role |
+| **Branded range wallpaper** | nothing extra | Windows (DC included) | A per-range, domain-branded enterprise/cyber desktop wallpaper, generated at build time and forced for all users |
 | **DFIR workstation** | Windows VM, 6 GB, your choice of version | - | RDP `10.x.50.20`, `localuser` / `password`; tools in `C:\Tools` |
 | **GHOSTS user activity** | Ubuntu 24.04 VM, 6 GB: GHOSTS server + Grafana | Windows endpoints (never the DC) | GHOSTS UI `http://10.x.50.13:8080`; Grafana `http://10.x.50.13:3000`, `admin` / `admin` |
 | **BadBlood** | nothing extra (runs on the DC) | - | Thousands of random AD objects |
@@ -165,7 +166,10 @@ every Windows endpoint (except the DC) with Chocolatey, so machines look like re
 user workstations — realistic process telemetry for detection, and real apps for
 GHOSTS to drive. It needs a Windows endpoint, and the package list (including
 pinning an older/vulnerable version with `{name: firefox, version: "115.0"}`) is
-editable in `homelab_choco_software`'s defaults. **BadBlood** fills the domain
+editable in `homelab_choco_software`'s defaults. **Branded range wallpaper** draws a
+per-range desktop wallpaper at build time with this range's domain name on it
+(enterprise/cyber style) and forces it for every user on every Windows box, so each
+range looks distinct — the colours and strapline are editable in `homelab_wallpaper`. **BadBlood** fills the domain
 with thousands of realistic users, groups, OUs and ACLs the first time it runs —
 only offered on labs that have an Active Directory domain. GHOSTS is only offered
 on labs that have a Windows endpoint. The builder greys out any add-on when the

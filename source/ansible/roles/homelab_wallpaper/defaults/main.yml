@@ -1,0 +1,9 @@
+---
+# Label shown large on the wallpaper. Empty = use the box's AD domain (falls back
+# to the computer name on non-domain machines). The short name (before the first
+# dot) is the big title; the full domain appears beneath it. The lab builder passes
+# this range's domain automatically.
+homelab_wallpaper_domain: ""
+
+# Strapline under the title. Keep it short; ASCII is safest on the command line.
+homelab_wallpaper_tagline: "SECURE NETWORK  |  AUTHORIZED ACCESS ONLY"
