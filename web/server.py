@@ -887,6 +887,20 @@ def lab_detail(lab_id):
             "monitoring": pve_enabled(), "vms": machines, "tools": tools}
 
 
+# Last good per-VM status, so a transient Proxmox blip doesn't flap a running VM
+# to "unknown" (which showed as "Powered off" and resized the live-stats panel).
+_LAST_VM_STAT = {}
+
+
+def _vm_status_retry(vmid):
+    """pve_vm_status with one quick retry - rides out a single transient blip."""
+    try:
+        return pve_vm_status(vmid)
+    except ProxmoxError:
+        time.sleep(0.3)
+        return pve_vm_status(vmid)
+
+
 def lab_stats(lab_id):
     check_lab_id(lab_id)
     if not pve_enabled():
@@ -894,13 +908,19 @@ def lab_stats(lab_id):
     out = []
     for vmid, v in sorted(pve_lab_vmids(lab_id).items()):
         try:
-            st = pve_vm_status(vmid)
-            out.append({"id": vmid, "name": v.get("name"), "status": st.get("status"),
-                        "cpu": st.get("cpu"), "cpus": st.get("cpus"), "mem": st.get("mem"),
-                        "maxmem": st.get("maxmem"), "maxdisk": st.get("maxdisk"), "uptime": st.get("uptime"),
-                        "netin": st.get("netin"), "netout": st.get("netout"), "agent": bool(st.get("agent"))})
+            st = _vm_status_retry(vmid)
+            rec = {"id": vmid, "name": v.get("name"), "status": st.get("status"),
+                   "cpu": st.get("cpu"), "cpus": st.get("cpus"), "mem": st.get("mem"),
+                   "maxmem": st.get("maxmem"), "maxdisk": st.get("maxdisk"), "uptime": st.get("uptime"),
+                   "netin": st.get("netin"), "netout": st.get("netout"), "agent": bool(st.get("agent"))}
+            _LAST_VM_STAT[vmid] = rec
+            out.append(rec)
         except ProxmoxError:
-            out.append({"id": vmid, "name": v.get("name"), "status": "unknown"})
+            # Still failing after a retry: reuse the last good reading rather than
+            # flapping to "unknown". A later poll corrects it once Proxmox responds.
+            prev = _LAST_VM_STAT.get(vmid)
+            out.append(dict(prev, name=v.get("name")) if prev
+                       else {"id": vmid, "name": v.get("name"), "status": "unknown"})
     return {"enabled": True, "vms": out}
 
 

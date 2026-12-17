@@ -891,6 +891,7 @@
     let lab = null;
     let toolbarFor = "";
     let statsStarted = false;
+    let statsSig = null;    // skip re-rendering the live-stats panel when nothing changed
     let prevState = null;       // last seen lab.state, to catch the moment a build finishes
     let notifyAsked = false;    // only prompt for browser-notification permission once
     const baseTitle = document.title;
@@ -1110,6 +1111,13 @@
       try { s = await api("GET", `/api/labs/${enc}/stats`); } catch { return; }
       if (!s.enabled || !s.vms.length) { statsPanel.hidden = true; return; }
       statsPanel.hidden = false;
+      // Only rebuild when something actually changed, so the panel doesn't flicker
+      // or replay its bar animations every 5s.
+      const sig = JSON.stringify(s.vms.map((v) => [v.name, v.status,
+        v.cpu != null ? Math.round(v.cpu * 100) : null,
+        (v.mem && v.maxmem) ? Math.round((v.mem / v.maxmem) * 100) : null]));
+      if (sig === statsSig) return;
+      statsSig = sig;
       const rows = s.vms.map((v) => {
         const running = v.status === "running";
         const cpuPct = running && v.cpu != null ? Math.round(v.cpu * 100) : null;
