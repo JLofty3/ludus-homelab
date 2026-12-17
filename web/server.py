@@ -1086,16 +1086,37 @@ def reset_node(level, confirm):
     return {"message": msg, "labs": labs, "templates": templates, "errors": errors[:5]}
 
 
+# Catalogue refresh runs in the background: `ludus source sync` pulls from every
+# registered source (the external GOAD source included), which can take minutes -
+# far longer than an HTTP request should stay open, which dropped the connection
+# and showed "Can't reach the lab builder".
+_refresh_lock = threading.Lock()
+_refresh_state = {"running": False, "finished_at": 0, "error": None}
+
+
 def refresh_sources():
-    """Pull the latest template and blueprint definitions from the sources, so
-    new builds use current versions. Runs through the Ludus API, no root needed."""
-    try:
-        core.run(["source", "sync"], 300)
-    except core.LudusError as exc:
-        raise ApiError(502, f"Couldn't refresh the catalogue: {exc}")
-    CACHE.drop("blueprints", "templates")
-    return {"message": "Catalogue refreshed. Any newer template or blueprint definitions are now available; "
-                       "rebuild a template to pick up its latest image."}
+    """Kick off a source sync in the background and return at once."""
+    with _refresh_lock:
+        if _refresh_state["running"]:
+            return {"message": "A catalogue refresh is already running - give it a minute."}
+        _refresh_state["running"] = True
+        _refresh_state["error"] = None
+
+    def work():
+        try:
+            core.run(["source", "sync"], 900)
+            CACHE.drop("blueprints", "templates")
+            err = None
+        except Exception as exc:   # noqa: BLE001 - record any failure for the status line
+            err = str(exc)
+        with _refresh_lock:
+            _refresh_state["running"] = False
+            _refresh_state["finished_at"] = time.time()
+            _refresh_state["error"] = err
+
+    threading.Thread(target=work, daemon=True).start()
+    return {"message": "Catalogue refresh started - it runs in the background (external sources can be slow). "
+                       "Newer template and blueprint definitions appear once it finishes; reload the page in a minute."}
 
 
 # When a template was first seen building, so we can show elapsed/estimated
