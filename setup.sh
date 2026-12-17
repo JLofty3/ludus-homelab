@@ -335,12 +335,20 @@ PVE_POOL="$(sed -n 's/^proxmox_vm_storage_pool: *//p' "$LUDUS_DIR/config.yml" 2>
 TOKEN_ID="root@pam!labbuilder"; TOKEN_SECRET=""
 pve_token_works() {
   [[ -n "$1" ]] || return 1
-  # Probe an endpoint that needs VM.Audit (the per-VM listing), not just /version
-  # which any authenticated token can read. This way a token that is missing the
-  # monitoring role/ACL is treated as broken and rebuilt, instead of being reused
-  # and then silently failing every live-stats call with a 403.
+  # Verify the token can actually READ VM metrics, not merely authenticate.
+  # GET /nodes/<n>/qemu is permission-FILTERED: it returns 200 with an empty
+  # list for any token that authenticates, even one with no VM.Audit, so it's a
+  # false positive that let a permission-less token be reported "ready" and then
+  # 403 on every per-VM status/current call. /access/permissions returns this
+  # token's own effective privileges, so we can confirm VM.Audit is really there.
   curl -ksf -m 10 -H "Authorization: PVEAPIToken=$TOKEN_ID=$1" \
-    "https://127.0.0.1:8006/api2/json/nodes/$PVE_NODE/qemu" >/dev/null 2>&1
+    "https://127.0.0.1:8006/api2/json/access/permissions" 2>/dev/null \
+    | python3 -c 'import json,sys
+try:
+    perms = json.load(sys.stdin).get("data") or {}
+except Exception:
+    sys.exit(1)
+sys.exit(0 if any("VM.Audit" in (v or {}) for v in perms.values()) else 1)' >/dev/null 2>&1
 }
 if ! command -v pveum >/dev/null 2>&1; then
   warn "pveum not found, so live monitoring/password-reset can't be set up. The rest of the GUI still works."
@@ -348,18 +356,22 @@ else
   OLD_SECRET="$(sed -n "s/^PROXMOX_TOKEN_SECRET=//p" "$WEB_ETC/env" 2>/dev/null | tr -d "'\"" || true)"
   pveum role add LabBuilder -privs "Sys.Audit Datastore.Audit VM.Audit VM.Monitor" 2>/dev/null \
     || pveum role modify LabBuilder -privs "Sys.Audit Datastore.Audit VM.Audit VM.Monitor" >/dev/null 2>&1 || true
+  # Grant the role to the token up front: a token that only ever lacked the ACL is
+  # then fixed in place and passes the reuse check below, so we don't mint a new
+  # secret (which would force every MCP/connector to be re-paired).
+  acl_err="$(pveum acl modify / --tokens "$TOKEN_ID" --roles LabBuilder 2>&1 >/dev/null || true)"
   if pve_token_works "$OLD_SECRET"; then
     TOKEN_SECRET="$OLD_SECRET"
   else
     pveum user token remove root@pam labbuilder >/dev/null 2>&1 || true
     TOKEN_SECRET="$(pveum user token add root@pam labbuilder --privsep 1 --output-format json 2>/dev/null \
       | python3 -c 'import json,sys; print(json.load(sys.stdin).get("value",""))' 2>/dev/null || true)"
+    acl_err="$(pveum acl modify / --tokens "$TOKEN_ID" --roles LabBuilder 2>&1 >/dev/null || true)"
   fi
-  pveum acl modify / --tokens "$TOKEN_ID" --roles LabBuilder >/dev/null 2>&1 || true
   if pve_token_works "$TOKEN_SECRET"; then
     ok "Live monitoring token ready (read-only + guest agent, privilege-separated)"
   else
-    warn "Couldn't set up the monitoring token. The GUI works but won't show live stats or reset passwords."
+    warn "Couldn't set up the monitoring token. The GUI works but won't show live stats or reset passwords.${acl_err:+ (pveum: $acl_err)}"
     TOKEN_SECRET=""
   fi
 fi

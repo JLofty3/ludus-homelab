@@ -353,8 +353,10 @@ def pve_request(method, path, data=None, timeout=20):
             detail = (json.loads(exc.read().decode() or "{}").get("errors") or {})
         except (ValueError, OSError):
             pass
-        if exc.code in (401, 403):
-            raise ProxmoxError("The monitoring token was refused by Proxmox. Re-run setup.sh.")
+        if exc.code == 401:
+            raise ProxmoxError("the monitoring token's credentials were rejected by Proxmox")
+        if exc.code == 403:
+            raise ProxmoxError("the monitoring token is missing the VM.Audit permission on Proxmox")
         raise ProxmoxError(f"Proxmox returned an error ({exc.code}){': ' + str(detail) if detail else ''}.")
     except (urllib.error.URLError, OSError, ValueError):
         raise ProxmoxError("Couldn't reach Proxmox.")
