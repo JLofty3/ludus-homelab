@@ -1600,8 +1600,13 @@
       const go = h("button", { class: "btn btn-danger", type: "button", text: label, disabled: true });
       input.addEventListener("input", () => { go.disabled = input.value.trim().toLowerCase() !== phrase; });
       go.addEventListener("click", () => act(go, async () => {
-        toast((await api("POST", "/api/reset", { level, confirm: input.value.trim() })).message);
+        const r = await api("POST", "/api/reset", { level, confirm: input.value.trim() });
+        toast(r.message);
         input.value = ""; go.disabled = true;
+        if (r.job) {
+          const done = await waitForJob(r.job, () => document.body.contains(go));
+          if (done && done.message) toast(done.message, done.status === "error" ? "bad" : undefined);
+        }
       }, "Working - this can take a few minutes"));
       return h("div", { class: "danger-action" },
         h("div", { class: "danger-text" }, h("b", { text: label }), h("p", { class: "help", text: help })),

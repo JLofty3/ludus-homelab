@@ -1020,8 +1020,9 @@ def _prune_jobs():
         _JOBS.pop(jid, None)
 
 
-def start_job(args, timeout):
-    """Run a ludus command in the background; return a job id the UI can poll."""
+def run_job(fn):
+    """Run fn() in a background thread and track it; fn returns a result message.
+    Returns a job id the UI polls via /api/jobs/<id>."""
     job_id = secrets.token_hex(8)
     with _JOBS_LOCK:
         _prune_jobs()
@@ -1029,8 +1030,8 @@ def start_job(args, timeout):
 
     def work():
         try:
-            status, message = "done", core.result_message(core.run(args, timeout))
-        except core.LudusError as exc:
+            status, message = "done", (fn() or "Done.")
+        except (core.LudusError, ApiError) as exc:
             status, message = "error", str(exc)
         except Exception as exc:   # noqa: BLE001 - surface anything else to the UI too
             status, message = "error", f"Unexpected error: {exc}"
@@ -1040,6 +1041,11 @@ def start_job(args, timeout):
 
     threading.Thread(target=work, daemon=True).start()
     return job_id
+
+
+def start_job(args, timeout):
+    """Background a single ludus command (used by the long lab actions)."""
+    return run_job(lambda: core.result_message(core.run(args, timeout)))
 
 
 def job_status(job_id):
@@ -1102,13 +1108,19 @@ RESET_PHRASES = {"labs": "delete all labs", "full": "reset everything"}
 
 
 def reset_node(level, confirm):
-    """Tear down everything the lab builder made. 'labs' deletes all ranges;
-    'full' also deletes every built template (built-in definitions stay, so you
-    can rebuild). Only touches Ludus's own objects - never Proxmox itself."""
+    """Validate, then tear everything down in the background. Removing every range
+    (and templates) can take minutes - too long to hold the HTTP request open, so
+    the destructive work runs as a job the UI polls. 'labs' deletes all ranges;
+    'full' also deletes every built template. Only touches Ludus's own objects."""
     if level not in RESET_PHRASES:
         raise ApiError(400, "Unknown reset level.")
     if (confirm or "").strip().lower() != RESET_PHRASES[level]:
         raise ApiError(400, f'Type "{RESET_PHRASES[level]}" exactly to confirm.')
+    job_id = run_job(lambda: _do_reset(level)["message"])
+    return {"message": "Reset started - it runs in the background.", "job": job_id}
+
+
+def _do_reset(level):
     labs = templates = 0
     errors = []
     for r in core.list_ranges():
