@@ -917,6 +917,89 @@
     return p.lanes.map((l) => `${l.label} (VLAN ${l.vlan}): ${l.vms.map((v) => `${v.hostname}, ${v.os}`).join("; ")}`).join(". ");
   }
 
+  // A modal overlay, appended to <body> so it floats above the app shell.
+  function modal(content) {
+    const dialog = h("div", { class: "modal-dialog", role: "dialog", "aria-modal": "true", tabindex: "-1" }, content);
+    const backdrop = h("div", { class: "modal-backdrop" }, dialog);
+    const close = () => { backdrop.remove(); document.removeEventListener("keydown", onKey); };
+    const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); close(); } };
+    backdrop.addEventListener("pointerdown", (e) => { if (e.target === backdrop) close(); });
+    document.addEventListener("keydown", onKey);
+    document.body.appendChild(backdrop);
+    requestAnimationFrame(() => dialog.focus());
+    return { close };
+  }
+
+  // A press-and-hold confirm button: fills over `ms`, fires once when full, and
+  // resets if released early. Works with pointer and keyboard (hold Space/Enter).
+  function holdButton(label, onConfirm, ms = 1300) {
+    const fill = h("span", { class: "hold-fill" });
+    fill.style.setProperty("--hold-ms", ms + "ms");
+    const btn = h("button", { class: "btn btn-build btn-wide hold-btn", type: "button", "aria-label": label + " — press and hold" },
+      fill, h("span", { class: "hold-label" }, icon("shield"), h("span", { text: label })));
+    let timer = null, done = false;
+    const start = () => { if (done || timer) return; btn.classList.add("holding"); timer = setTimeout(() => { timer = null; done = true; btn.classList.add("done"); onConfirm(btn); }, ms); };
+    const cancel = () => { if (timer) { clearTimeout(timer); timer = null; } if (!done) btn.classList.remove("holding"); };
+    btn.addEventListener("pointerdown", (e) => { e.preventDefault(); start(); });
+    for (const ev of ["pointerup", "pointerleave", "pointercancel"]) btn.addEventListener(ev, cancel);
+    btn.addEventListener("keydown", (e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); start(); } });
+    btn.addEventListener("keyup", (e) => { if (e.key === " " || e.key === "Enter") cancel(); });
+    return btn;
+  }
+
+  // The build confirmation: a summary of what will be created, the time estimate,
+  // and a hold-to-confirm button that kicks off the actual build.
+  function openBuildConfirm(planEl) {
+    const B = state.build, p = state.plan;
+    if (!p) return;
+    const lab = currentLab();
+    const addonTitles = (B.addons || []).map((k) => { const a = (state.catalog.addons || []).find((x) => x.key === k); return a ? a.title : k; });
+    const vmCount = (p.lanes || []).reduce((s, l) => s + (l.vms ? l.vms.length : 0), 0);
+
+    const row = (k, v) => (v == null || v === "") ? null : h("div", { class: "cfm-row" }, h("span", { class: "cfm-k", text: k }), h("span", { class: "cfm-v", text: String(v) }));
+    const grid = h("div", { class: "cfm-grid" },
+      row("Lab", lab ? lab.title : B.blueprint),
+      row("Lab ID", B.range_id),
+      B.name ? row("Name", B.name) : null,
+      row("Machines", `${vmCount} ${vmCount === 1 ? "VM" : "VMs"}`),
+      row("Memory", gb(p.ram) + (B.ram_profile && B.ram_profile !== "standard" ? ` · ${B.ram_profile} profile` : "")),
+      (p.domains && p.domains.length) ? row("Domain", p.domains.join(", ")) : null,
+      row("Add-ons", addonTitles.length ? addonTitles.join(", ") : "None"));
+
+    let plain = 0;
+    const nets = h("div", { class: "cfm-nets" }, (p.lanes || []).map((l) => h("div", { class: "cfm-net", vars: { "--c": laneColour(l, l.tools || l.label === "Attacker" ? 0 : plain++) } },
+      h("div", { class: "cfm-net-head" }, h("strong", { text: l.label }), h("span", { class: "muted small", text: `VLAN ${l.vlan}` })),
+      h("div", { class: "cfm-net-vms", text: (l.vms || []).map((v) => v.hostname).join(", ") }))));
+
+    const est = p.estimate;
+    const estimate = est ? h("div", { class: "estimate" }, icon("clock", "estimate-ico"),
+      h("div", {}, h("strong", { text: `~${est.total}` }), " estimated build time",
+        h("div", { class: "help", text: est.templates ? `about ${est.templates} building templates, then ${est.deploy} to deploy` : `about ${est.deploy} to deploy (templates ready)` }))) : null;
+
+    let m;
+    const hold = holdButton("Hold to build", async (btn) => {
+      await act(btn, async () => {
+        try {
+          const r = await api("POST", "/api/build", { blueprint: B.blueprint, options: B.options, addons: B.addons,
+            dfir_template: B.dfir_template, ram_profile: B.ram_profile, range_id: B.range_id, name: B.name });
+          m.close(); toast(r.message); B.idTouched = false; B.nameTouched = false;
+          location.hash = `#/labs/${encodeURIComponent(r.range_id)}`;
+        } catch (e) { m.close(); toast(e.message, "bad"); requestPlan(planEl); }
+      }, "Starting the build");
+    });
+    const cancel = h("button", { class: "btn btn-quiet", type: "button", text: "Cancel", onclick: () => m.close() });
+
+    m = modal(h("div", { class: "build-confirm" },
+      h("h2", {}, icon("build"), " Confirm build"),
+      h("p", { class: "muted", text: "Review what will be created, then press and hold to start." }),
+      grid,
+      h("h3", { class: "cfm-sub", text: "Machines & networks" }), nets,
+      estimate,
+      ...(p.warnings || []).map((w) => h("div", { class: "notice warn small", text: w })),
+      h("div", { class: "confirm-actions" }, cancel, hold),
+      h("p", { class: "cfm-hint help", text: "Hold the button for a moment to confirm." })));
+  }
+
   function renderPlanFooter(planEl) {
     const footer = planEl.querySelector("#plan-footer");
     const p = state.plan;
@@ -949,20 +1032,9 @@
     }
     const blocked = missing.length || p.missing_roles.length || state.planError || !checkId();
     const build = h("button", { class: "btn btn-build btn-wide", type: "button", disabled: !!blocked, text: "Build lab" });
-    build.addEventListener("click", () => act(build, async () => {
-      try {
-        const r = await api("POST", "/api/build", { blueprint: B.blueprint, options: B.options, addons: B.addons,
-          dfir_template: B.dfir_template, ram_profile: B.ram_profile, range_id: B.range_id, name: B.name });
-        toast(r.message);
-        B.idTouched = false; B.nameTouched = false;
-        location.hash = `#/labs/${encodeURIComponent(r.range_id)}`;
-      } catch (e) {
-        toast(e.message, "bad");
-        requestPlan(planEl);
-      }
-    }, "Starting the build"));
+    build.addEventListener("click", () => openBuildConfirm(planEl));
     footer.append(build,
-      h("p", { class: "help", text: "Ludus clones and configures everything. Small labs take 20-40 minutes; GOAD and labs with tooling can take a few hours." }));
+      h("p", { class: "help", text: "You'll get a summary to review and confirm before anything is built." }));
   }
 
   // ---------------------------------------------------------------- labs
