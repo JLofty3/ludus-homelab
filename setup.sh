@@ -354,8 +354,25 @@ if ! command -v pveum >/dev/null 2>&1; then
   warn "pveum not found, so live monitoring/password-reset can't be set up. The rest of the GUI still works."
 else
   OLD_SECRET="$(sed -n "s/^PROXMOX_TOKEN_SECRET=//p" "$WEB_ETC/env" 2>/dev/null | tr -d "'\"" || true)"
-  pveum role add LabBuilder -privs "Sys.Audit Datastore.Audit VM.Audit VM.Monitor" 2>/dev/null \
-    || pveum role modify LabBuilder -privs "Sys.Audit Datastore.Audit VM.Audit VM.Monitor" >/dev/null 2>&1 || true
+  # Base privileges needed for live stats (node + storage + per-VM audit). These
+  # are valid on every supported Proxmox version, so the role always ends up with
+  # at least these.
+  BASE_PRIVS="Sys.Audit Datastore.Audit VM.Audit"
+  pveum role add LabBuilder -privs "$BASE_PRIVS" 2>/dev/null \
+    || pveum role modify LabBuilder -privs "$BASE_PRIVS" >/dev/null 2>&1 || true
+  # Guest-agent privilege for the password-reset feature. Its name changed across
+  # versions (VM.Monitor on 8.x; VM.GuestAgent.* on 8.2+; VM.Monitor was dropped
+  # in 9.x), and `role modify -privs` rejects the whole list if ANY entry is
+  # unknown - that single bad name used to abort the entire role creation and
+  # leave live stats dead. So add the optional privileges one at a time and keep
+  # whichever this node recognises, rebuilding the full set each time since
+  # -privs replaces rather than appends.
+  role_privs="$BASE_PRIVS"
+  for p in VM.Monitor VM.GuestAgent.Unrestricted; do
+    if pveum role modify LabBuilder -privs "$role_privs $p" >/dev/null 2>&1; then
+      role_privs="$role_privs $p"
+    fi
+  done
   # Grant the role to the token up front: a token that only ever lacked the ACL is
   # then fixed in place and passes the reuse check below, so we don't mint a new
   # secret (which would force every MCP/connector to be re-paired).
