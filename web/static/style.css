@@ -881,6 +881,24 @@ a.nmi-v { color: var(--accent-strong); }
 .confirm-actions .hold-btn { flex: 1; }
 .cfm-hint { text-align: center; margin: -6px 0 0; }
 
+/* ---------- connect (credentials) modal ---------- */
+.cxn-modal > h3 { display: flex; align-items: center; gap: 9px; letter-spacing: 0.02em; }
+.cxn-modal > h3 .logo, .cxn-modal > h3 .ico { width: 1.2em; height: 1.2em; }
+.cxn-addr { display: flex; align-items: baseline; gap: 12px; border: 1px solid var(--line);
+  border-radius: var(--r-md); padding: 11px 14px; background: var(--sunk); }
+.cxn-k { font-family: var(--display); font-weight: 700; font-size: 0.72rem; letter-spacing: 0.07em;
+  text-transform: uppercase; color: var(--ink-2); flex: none; }
+.cxn-addr-v { font-size: 1.05rem; }
+.cxn-v { font-weight: 600; word-break: break-all; }
+.cxn-accts { display: grid; gap: 10px; }
+.cxn-acct { border-left: 3px solid var(--accent); border-radius: 2px; padding: 8px 0 8px 13px;
+  display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; align-items: baseline; }
+.cxn-acct-label { grid-column: 1 / -1; font-family: var(--display); font-weight: 700; font-size: 0.9rem; color: var(--ink); }
+.cxn-pair { display: contents; }
+.cxn-pair .cxn-k { grid-column: 1; }
+.cxn-pair .cxn-v { grid-column: 2; }
+.cxn-actions { display: flex; justify-content: flex-end; gap: 12px; margin-top: 4px; }
+
 .hold-btn { position: relative; overflow: hidden; isolation: isolate; }
 .hold-fill { position: absolute; inset: 0; width: 0; z-index: 0; background: rgba(255, 255, 255, 0.3);
   box-shadow: 0 0 14px 2px rgba(255, 255, 255, 0.25); transition: width 0.25s ease; }

@@ -1462,7 +1462,6 @@
       testing.addEventListener("click", () => run(testing, lab.testing ? "testing_stop" : "testing_start", null, lab.testing ? "Rolling back" : "Snapshotting"));
       const rebuild = confirmButton("Rebuild", "Click again to rebuild", "", (b) => run(b, "redeploy", null, "Starting"));
       const stop = deploying ? confirmButton("Stop the build", "Click again to stop", "btn-danger", (b) => run(b, "abort", null, "Stopping")) : null;
-      const rdp = downloadButton("RDP files", "", `/api/labs/${enc}/rdp`, `${id}-rdp.zip`);
       const errs = h("button", { class: "btn btn-quiet", type: "button", text: "Show build errors" });
       errs.addEventListener("click", () => act(errs, async () => {
         const r = await api("GET", `/api/labs/${enc}/errors`);
@@ -1470,7 +1469,7 @@
       }, "Loading"));
       const del = h("button", { class: "btn btn-danger", type: "button", text: "Delete lab" });
       del.addEventListener("click", () => deleteForm());
-      toolbar.replaceChildren(...[powerOn, powerOff, snap, back, testing, rebuild, stop, rdp, errs, del].filter(Boolean));
+      toolbar.replaceChildren(...[powerOn, powerOff, snap, back, testing, rebuild, stop, errs, del].filter(Boolean));
     };
 
     // Machines panel: one panel with a Table / Map toggle. The table re-renders each
@@ -1522,8 +1521,8 @@
       if (netmap) netmap.update(lab);
       else if (vmView === "map") applyVmView();   // build it now that VMs exist
 
-      const canReset = lab.vms.some((v) => v.can_reset);
-      const cols = canReset ? ["VM", "IP", "Power", "Password"] : ["VM", "IP", "Power"];
+      const anyConn = lab.vms.some((v) => !v.router);
+      const cols = anyConn ? ["VM", "IP", "Power", "Connect"] : ["VM", "IP", "Power"];
       tableBox.replaceChildren(lab.vms.length
         ? scrollTable(h("thead", {}, h("tr", {}, cols.map((t) => h("th", { text: t })))),
           h("tbody", {}, lab.vms.map((v) => {
@@ -1533,11 +1532,10 @@
               h("td", {}, v.ip ? h("span", { class: "copyable", title: "Copy", onclick: () => copy(v.ip), text: v.ip }) : "-"),
               h("td", {}, h("span", { class: "dot" + (v.on ? " on" : "") }), v.on ? "On" : "Off"),
             ];
-            if (canReset) {
-              cells.push(h("td", {}, v.can_reset
-                ? h("button", { class: "btn btn-quiet btn-sm", type: "button", disabled: !v.on,
-                    title: v.on ? "" : "Power the VM on first", onclick: () => resetForm(v) }, icon("key"), "Reset")
-                : null));
+            if (anyConn) {
+              cells.push(h("td", {}, v.router ? null
+                : h("button", { class: "btn btn-quiet btn-sm", type: "button", title: "Show login details",
+                    onclick: () => connectModal(v) }, icon("connect"), "Connect")));
             }
             return h("tr", {}, ...cells);
           })))
@@ -1659,6 +1657,49 @@
       children.push(h("div", { class: "stats" }, ...rows));
       statsPanel.replaceChildren(...children);
     };
+
+    // The default Ludus logins for a VM, so people can open their own Remote
+    // Desktop / SSH client and sign in - no downloaded .rdp files to manage.
+    function vmCreds(v) {
+      if (v.family === "windows") {
+        const list = [];
+        if (v.domain) list.push(
+          { label: "Domain admin", user: "domainadmin@" + v.domain, pass: "password" },
+          { label: "Domain user", user: "domainuser@" + v.domain, pass: "password" });
+        list.push({ label: "Local admin", user: "localuser", pass: "password" });
+        return { proto: "Remote Desktop", list };
+      }
+      if (v.family === "kali")
+        return { proto: "SSH", kali: true, list: [{ label: "Login", user: "kali", pass: "kali" }] };
+      const user = v.default_account || "debian";
+      return { proto: "SSH", list: [{ label: "Login", user, pass: user === "debian" ? "debian" : "password" }] };
+    }
+
+    // Show a VM's connection address + logins, each copyable, with Reset folded in.
+    function connectModal(v) {
+      const c = vmCreds(v);
+      const copyVal = (cls, value) => h("span", { class: "copyable " + cls, title: "Copy", onclick: () => copy(value), text: value });
+      const acctEls = c.list.map((a) => h("div", { class: "cxn-acct" },
+        h("div", { class: "cxn-acct-label", text: a.label }),
+        h("div", { class: "cxn-pair" }, h("span", { class: "cxn-k", text: "User" }), copyVal("cxn-v", a.user)),
+        h("div", { class: "cxn-pair" }, h("span", { class: "cxn-k", text: "Pass" }), copyVal("cxn-v", a.pass))));
+      const how = c.proto === "Remote Desktop"
+        ? "Open Remote Desktop (mstsc on Windows, Microsoft Remote Desktop on macOS), connect to the address above, then sign in with one of these accounts."
+        : c.kali ? "SSH to the address above, or open the Kali desktop at https://" + (v.ip || "<kali-ip>") + ":8444 in your browser."
+          : "SSH to the address above and sign in.";
+      const m = modal(h("div", { class: "build-confirm cxn-modal" },
+        h("h3", {}, vmIcon(v), " Connect to ", h("span", { text: v.name })),
+        h("div", { class: "cxn-addr" },
+          h("span", { class: "cxn-k", text: c.proto }),
+          v.ip ? copyVal("cxn-v cxn-addr-v", v.ip) : h("span", { class: "muted", text: "No IP yet - is the VM built?" })),
+        h("div", { class: "cxn-accts" }, ...acctEls),
+        h("p", { class: "help", text: how }),
+        h("p", { class: "help muted small", text: "These are the lab defaults; if you've reset an account, use that password instead." }),
+        h("div", { class: "cxn-actions" },
+          v.can_reset ? h("button", { class: "btn btn-quiet", type: "button", disabled: !v.on,
+            title: v.on ? "" : "Power the VM on first", onclick: () => { m.close(); resetForm(v); } }, icon("key"), "Reset password") : null,
+          h("button", { class: "btn btn-build", type: "button", text: "Done", onclick: () => m.close() }))));
+    }
 
     function resetForm(v) {
       const isDc = v.is_dc;
@@ -1936,7 +1977,7 @@
         h("p", { class: "muted", text: "Import the file into the WireGuard app and turn the tunnel on." })),
       h("div", { class: "panel" },
         h("h3", { text: "2. Open the VMs" }),
-        h("p", { text: "Your labs list each VM's IP address. Windows: Remote Desktop, or download ready-made RDP files from the lab's page. Linux: SSH. Kali's desktop: https://<kali IP>:8444 in your browser." })),
+        h("p", { text: "On the lab's page, hit Connect on any VM for its address and logins (copy-ready). Windows: open Remote Desktop and connect to that IP. Linux: SSH. Kali's desktop: https://<kali IP>:8444 in your browser." })),
       h("div", { class: "panel" },
         h("h3", { text: "Default logins" }),
         scrollTable(h("thead", {}, h("tr", {}, ["Machine", "Username", "Password"].map((t) => h("th", { text: t })))),
