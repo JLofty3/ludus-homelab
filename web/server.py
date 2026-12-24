@@ -1252,35 +1252,102 @@ def _do_reset(level):
 
 # Catalogue refresh runs in the background: `ludus source sync` pulls from every
 # registered source (the external GOAD source included), which can take minutes -
-# far longer than an HTTP request should stay open, which dropped the connection
-# and showed "Can't reach the lab builder".
+# far longer than an HTTP request should stay open. We sync each source in turn so
+# the UI can poll /api/refresh (GET) and show which source it's on. POST starts it.
 _refresh_lock = threading.Lock()
-_refresh_state = {"running": False, "finished_at": 0, "error": None}
+_refresh_state = {"running": False, "phase": "idle", "started_at": 0, "finished_at": 0,
+                  "error": None, "sources": [], "total": 0, "done": 0}
+
+
+def _refresh_set(**kw):
+    with _refresh_lock:
+        _refresh_state.update(kw)
+
+
+def _refresh_source_status(i, status):
+    with _refresh_lock:
+        if 0 <= i < len(_refresh_state["sources"]):
+            _refresh_state["sources"][i]["status"] = status
+            _refresh_state["done"] = sum(1 for s in _refresh_state["sources"] if s["status"] in ("done", "error"))
+
+
+def _refresh_work():
+    err = None
+    try:
+        _refresh_set(phase="listing")
+        try:
+            raw = core.ludus_json("source", "list") or []
+            ids = [s.get("sourceID") or s.get("name") for s in raw if isinstance(s, dict)]
+            ids = [i for i in ids if i]
+        except Exception:   # noqa: BLE001 - fall back to a single all-sources sync
+            ids = []
+        if ids:
+            with _refresh_lock:
+                _refresh_state["sources"] = [{"id": i, "status": "pending"} for i in ids]
+                _refresh_state["total"] = len(ids)
+            _refresh_set(phase="syncing")
+            failed = []
+            for i, sid in enumerate(ids):
+                _refresh_source_status(i, "syncing")
+                try:
+                    core.run(["source", "sync", sid], 600)
+                    _refresh_source_status(i, "done")
+                except Exception:   # noqa: BLE001 - note the failure, keep going
+                    failed.append(sid)
+                    _refresh_source_status(i, "error")
+            if failed and len(failed) == len(ids):
+                err = f"Couldn't sync any source (first failure: {failed[0]})."
+        else:
+            _refresh_set(phase="syncing", total=0)
+            core.run(["source", "sync"], 900)
+        _refresh_set(phase="caching")
+        CACHE.drop("blueprints", "templates")
+    except Exception as exc:   # noqa: BLE001 - record any failure for the status line
+        err = str(exc)
+    with _refresh_lock:
+        _refresh_state.update({"running": False, "finished_at": time.time(),
+                               "error": err, "phase": "error" if err else "done"})
+
+
+def refresh_status():
+    """A snapshot of the current/last refresh, with a human status line."""
+    with _refresh_lock:
+        s = dict(_refresh_state)
+        s["sources"] = [dict(x) for x in _refresh_state["sources"]]
+    now = time.time()
+    s["elapsed"] = int((s["finished_at"] or now) - s["started_at"]) if s["started_at"] else 0
+    if s["running"]:
+        if s["phase"] == "listing":
+            s["message"] = "Checking registered sources\u2026"
+        elif s["phase"] == "syncing" and s["total"]:
+            s["message"] = f"Syncing sources ({s['done']}/{s['total']})\u2026"
+        elif s["phase"] == "syncing":
+            s["message"] = "Syncing sources from upstream\u2026"
+        elif s["phase"] == "caching":
+            s["message"] = "Refreshing the catalogue\u2026"
+        else:
+            s["message"] = "Starting\u2026"
+    elif s["error"]:
+        s["message"] = s["error"]
+    elif s["finished_at"]:
+        s["message"] = "Catalogue up to date."
+    else:
+        s["message"] = ""
+    return s
 
 
 def refresh_sources():
-    """Kick off a source sync in the background and return at once."""
+    """Start a source sync in the background (or return the running one) at once."""
     with _refresh_lock:
         if _refresh_state["running"]:
-            return {"message": "A catalogue refresh is already running - give it a minute."}
-        _refresh_state["running"] = True
-        _refresh_state["error"] = None
-
-    def work():
-        try:
-            core.run(["source", "sync"], 900)
-            CACHE.drop("blueprints", "templates")
-            err = None
-        except Exception as exc:   # noqa: BLE001 - record any failure for the status line
-            err = str(exc)
-        with _refresh_lock:
-            _refresh_state["running"] = False
-            _refresh_state["finished_at"] = time.time()
-            _refresh_state["error"] = err
-
-    threading.Thread(target=work, daemon=True).start()
-    return {"message": "Catalogue refresh started - it runs in the background (external sources can be slow). "
-                       "Newer template and blueprint definitions appear once it finishes; reload the page in a minute."}
+            already = True
+        else:
+            already = False
+            _refresh_state.update({"running": True, "phase": "starting", "started_at": time.time(),
+                                   "finished_at": 0, "error": None, "sources": [], "total": 0, "done": 0})
+    if not already:
+        threading.Thread(target=_refresh_work, daemon=True).start()
+    return refresh_status()
 
 
 # When a template was first seen building, so we can show elapsed/estimated
@@ -1533,6 +1600,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         ("GET", r"/api/red/report", "red_report", True),
         ("POST", r"/api/update", "update", True),
         ("POST", r"/api/refresh", "refresh", True),
+        ("GET", r"/api/refresh", "refresh_status", True),
         ("POST", r"/api/reset", "reset", True),
         ("GET", r"/api/jobs/(?P<job_id>[0-9a-f]+)", "job", True),
     ]
@@ -1707,6 +1775,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def api_refresh(self, user):
         self._json(200, refresh_sources())
+
+    def api_refresh_status(self, user):
+        self._json(200, refresh_status())
 
     def api_reset(self, user):
         if not self._is_admin():

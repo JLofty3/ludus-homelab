@@ -2142,11 +2142,60 @@
   function refreshPanel() {
     const go = h("button", { class: "btn", type: "button" }, icon("refresh"), " Refresh catalogue");
     go.addEventListener("click", () => act(go, async () => {
-      toast((await api("POST", "/api/refresh")).message);
+      openRefreshProgress(await api("POST", "/api/refresh"));
     }, "Refreshing"));
     return h("div", { class: "panel" }, h("h3", {}, icon("stack"), " Catalogue & packages"),
       h("p", { class: "muted", text: "Apps and Linux packages already install their latest version at build time. This pulls the latest template and blueprint definitions from the sources so new builds use current images too." }),
       h("div", { class: "toolbar" }, go));
+  }
+
+  // Live progress for a catalogue refresh: POST starts it, then we poll
+  // GET /api/refresh and show which source it's syncing until it finishes.
+  function openRefreshProgress(initial) {
+    const fill = h("div", { class: "rp-fill" });
+    const bar = h("div", { class: "rp-bar" }, fill);
+    const statusLine = h("div", { class: "rp-status" });
+    const sourcesEl = h("div", { class: "rp-sources" });
+    const elapsedEl = h("div", { class: "rp-elapsed muted small" });
+    const btn = h("button", { class: "btn btn-build", type: "button" });
+    const content = h("div", { class: "build-confirm rp-modal" },
+      h("h3", {}, icon("refresh"), " Refreshing catalogue"),
+      bar, statusLine, sourcesEl, elapsedEl,
+      h("div", { class: "cxn-actions" }, btn));
+    const m = modal(content);
+    let timer = null;
+    const stop = () => { if (timer) { clearInterval(timer); timer = null; } };
+    btn.addEventListener("click", () => { stop(); m.close(); });
+
+    const srcGlyph = (st) => st === "done" ? icon("check") : st === "error" ? icon("warning")
+      : st === "syncing" ? h("span", { class: "rp-spin" }) : h("span", { class: "dot" });
+    const fmt = (s) => s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`;
+
+    const render = (s) => {
+      const running = s.running;
+      fill.classList.toggle("rp-indet", running && !s.total);
+      fill.style.width = running && s.total ? Math.round((s.done / s.total) * 100) + "%" : "100%";
+      fill.classList.toggle("rp-ok", !running && !s.error);
+      fill.classList.toggle("rp-bad", !running && !!s.error);
+      statusLine.textContent = s.message || (running ? "Working\u2026" : "Done.");
+      statusLine.className = "rp-status" + (!running && s.error ? " bad" : (!running && s.finished_at ? " ok" : ""));
+      elapsedEl.textContent = s.started_at ? `Elapsed ${fmt(s.elapsed || 0)}` : "";
+      sourcesEl.replaceChildren(...(s.sources || []).map((src) =>
+        h("div", { class: "rp-src rp-" + src.status }, h("span", { class: "rp-ico" }, srcGlyph(src.status)),
+          h("span", { class: "rp-sid", text: src.id }))));
+      btn.textContent = running ? "Run in background" : "Done";
+    };
+
+    render(initial);
+    if (initial.running) {
+      timer = setInterval(async () => {
+        if (!document.body.contains(content)) { stop(); return; }  // closed via backdrop/Esc
+        let s;
+        try { s = await api("GET", "/api/refresh"); } catch { return; }  // transient; keep polling
+        render(s);
+        if (!s.running) { stop(); toast(s.error || "Catalogue updated.", s.error ? "bad" : undefined); }
+      }, 1200);
+    }
   }
 
   function dangerPanel() {
