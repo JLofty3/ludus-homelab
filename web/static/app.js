@@ -440,7 +440,7 @@
         h("span", { class: "brand-name", text: "BASTION" }),
         state.node ? h("span", { class: "brand-node", text: state.node }) : null),
       h("nav", { class: "nav", "aria-label": "Sections" },
-        link("#/build", "Build a lab", "build", "build"), link("#/labs", "Your labs", "labs", "grid"),
+        link("#/build", "Build a lab", "build", "build"), link("#/labs", "My labs", "labs", "grid"),
         link("#/templates", "Templates", "templates", "stack"), link("#/connect", "Connect", "connect", "connect"),
         state.admin ? link("#/red", "Red", "red", "spark") : null,
         state.admin ? link("#/people", "People", "people", "people") : null,
@@ -1041,7 +1041,7 @@
   async function viewLabs(selected) {
     const list = h("div", { class: "lab-list", "aria-label": "Labs" });
     const detail = h("section", { class: "detail", "aria-live": "off" });
-    shell("labs", h("div", { class: "labs" }, h("div", { class: "field" }, h("h1", { text: "Your labs" }), list), detail));
+    shell("labs", h("div", { class: "labs" }, h("div", { class: "field" }, h("h1", { text: "My labs" }), list), detail));
     let listSig = null;
     const drawList = async () => {
       let data;
