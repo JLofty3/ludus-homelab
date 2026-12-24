@@ -2142,7 +2142,7 @@
   function refreshPanel() {
     const go = h("button", { class: "btn", type: "button" }, icon("refresh"), " Refresh catalogue");
     go.addEventListener("click", () => act(go, async () => {
-      toast((await api("POST", "/api/refresh", {})).message);
+      toast((await api("POST", "/api/refresh")).message);
     }, "Refreshing"));
     return h("div", { class: "panel" }, h("h3", {}, icon("stack"), " Catalogue & packages"),
       h("p", { class: "muted", text: "Apps and Linux packages already install their latest version at build time. This pulls the latest template and blueprint definitions from the sources so new builds use current images too." }),

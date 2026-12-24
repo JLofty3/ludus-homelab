@@ -490,7 +490,9 @@ def about_info():
     for s in template_states().values():
         counts[s] = counts.get(s, 0) + 1
     total, avail = core.host_memory_gb()
-    node = {"name": pve_node(), "monitoring": pve_enabled(), "ram_total": total, "ram_available": avail}
+    node = {"name": pve_node(), "monitoring": pve_enabled(),
+            "ram_total": round(total, 1) if total is not None else None,
+            "ram_available": round(avail, 1) if avail is not None else None}
     if pve_enabled():
         try:
             st = pve_node_status() or {}
@@ -1390,6 +1392,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if length > MAX_BODY:
             raise ApiError(413, "Request too large.")
         raw = self.rfile.read(length) if length else b"{}"
+        self._body_read = True
         try:
             data = json.loads(raw.decode() or "{}")
         except ValueError:
@@ -1423,20 +1426,46 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._api("GET", path)
 
     def do_POST(self):
-        path = urllib.parse.urlparse(self.path).path
-        if not path.startswith("/api/"):
-            return self._error(404, "Not found.")
-        if not self._same_origin():
-            return self._error(403, "Request blocked: it didn't come from this page.")
-        self._api("POST", path)
+        try:
+            path = urllib.parse.urlparse(self.path).path
+            if not path.startswith("/api/"):
+                return self._error(404, "Not found.")
+            if not self._same_origin():
+                return self._error(403, "Request blocked: it didn't come from this page.")
+            self._api("POST", path)
+        finally:
+            self._drain_body()
 
     def do_DELETE(self):
-        path = urllib.parse.urlparse(self.path).path
-        if not path.startswith("/api/"):
-            return self._error(404, "Not found.")
-        if not self._same_origin():
-            return self._error(403, "Request blocked: it didn't come from this page.")
-        self._api("DELETE", path)
+        try:
+            path = urllib.parse.urlparse(self.path).path
+            if not path.startswith("/api/"):
+                return self._error(404, "Not found.")
+            if not self._same_origin():
+                return self._error(403, "Request blocked: it didn't come from this page.")
+            self._api("DELETE", path)
+        finally:
+            self._drain_body()
+
+    def _drain_body(self):
+        # Read any request body the handler didn't consume. We serve HTTP/1.0 and
+        # close the socket after each response; closing it while an unread body
+        # still sits in the receive buffer makes the OS send a TCP RST instead of
+        # a clean FIN, which the browser reports as a failed fetch ("Can't reach
+        # the lab builder"). Draining first guarantees a clean close. (A handler
+        # that already read the body via _body() sets _body_read, so we skip.)
+        if getattr(self, "_body_read", False):
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            return
+        remaining = min(length, MAX_BODY)
+        while remaining > 0:
+            chunk = self.rfile.read(min(remaining, 65536))
+            if not chunk:
+                break
+            remaining -= len(chunk)
 
     def _send_ca(self):
         # The local CA's public certificate, offered for download so it can be
