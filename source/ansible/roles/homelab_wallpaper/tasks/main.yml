@@ -17,3 +17,23 @@
   register: homelab_wallpaper_out
   changed_when: true
   failed_when: false
+
+# Re-assert the branded wallpaper at every logon so nothing can revert it - in
+# particular Ludus's default BGInfo wallpaper, which re-applies itself at logon.
+# -ReapplyOnly skips image generation and just re-locks the policy + stops BGInfo.
+- name: Re-apply the range wallpaper at every logon
+  ansible.windows.win_scheduled_task:
+    name: RangeWallpaperReapply
+    description: Re-assert the branded range wallpaper so BGInfo can't override it.
+    actions:
+      - path: powershell.exe
+        arguments: >-
+          -NonInteractive -NoProfile -ExecutionPolicy Bypass
+          -File "C:\ProgramData\RangeWallpaper\Set-RangeWallpaper.ps1" -ReapplyOnly
+    triggers:
+      - type: logon
+    username: SYSTEM
+    run_level: highest
+    state: present
+    enabled: true
+  failed_when: false
