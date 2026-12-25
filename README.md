@@ -405,11 +405,21 @@ GUI and the menu straight away. The range config format is documented at
 - It has a light/dark theme toggle (top-right, remembered per browser) and
   follows your system theme by default.
 - The **Updates** page has a **Refresh catalogue** button (pulls the latest
-  template and blueprint definitions) and a **Danger zone**: *Delete all labs*
-  (every range) and *Reset the node* (every range plus every built template -
-  a clean slate). Both need you to type a confirmation phrase, and both only
-  touch what the lab builder made - never Proxmox itself or VMs you made
-  outside it.
+  template and blueprint definitions, with live per-source progress), a
+  **System health** panel (NIC errors, memory, disk and load - the topbar shows
+  an amber/red dot when something needs attention), a **Recent activity** audit
+  trail (every build, power change, snapshot and reset, with who and when), and a
+  **Danger zone**: *Delete all labs* (every range) and *Reset the node* (every
+  range plus every built template - a clean slate). Both need you to type a
+  confirmation phrase, and both only touch what the lab builder made - never
+  Proxmox itself or VMs you made outside it.
+- Each VM's **Connect** button shows copy-ready RDP/SSH logins and a **Console**
+  button that opens its screen in the Proxmox noVNC console.
+- If the node becomes unreachable, a banner says so and clears itself when it
+  recovers; if a `git pull` lands newer code than the running service, the About
+  page says to restart it.
+- Press **?** for keyboard shortcuts (**g** then a letter jumps between sections).
+- Run the checks with `bash tests/run.sh` (see [Tests](#tests)).
 - The icons and the sign-in artwork are original line drawings generated in the
   page itself (no third-party logos, no stock photos, no external image or font
   requests), so the GUI loads fully offline and nothing phones home.

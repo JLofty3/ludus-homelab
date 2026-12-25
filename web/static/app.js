@@ -586,6 +586,37 @@
   }
   window.addEventListener("hashchange", route);
 
+  // Keyboard shortcuts: press "g" then a letter to jump between sections, "?" for
+  // help. Ignored while typing, when a modal is open, or before sign-in.
+  const SHORTCUTS = { b: ["#/build", "Build a lab"], l: ["#/labs", "My labs"], t: ["#/templates", "Templates"],
+    c: ["#/connect", "Connect"], u: ["#/updates", "Updates"], a: ["#/about", "About"] };
+  let _gPending = false, _gTimer = null;
+  function showShortcutsHelp() {
+    let m;
+    const row = (keys, what) => h("div", { class: "sc-row" },
+      h("span", { class: "sc-keys" }, ...keys.map((k) => h("kbd", { text: k }))),
+      h("span", { class: "sc-what", text: what }));
+    m = modal(h("div", { class: "build-confirm sc-help" }, h("h3", {}, icon("info"), " Keyboard shortcuts"),
+      h("div", { class: "sc-list" },
+        ...Object.entries(SHORTCUTS).map(([k, v]) => row(["g", k], v[1])),
+        row(["?"], "This help"), row(["Esc"], "Close a dialog")),
+      h("div", { class: "cxn-actions" }, h("button", { class: "btn btn-build", type: "button", text: "Got it", onclick: () => m.close() }))));
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+    if (state.user === null || document.querySelector(".modal-backdrop")) return;
+    if (e.key === "?") { e.preventDefault(); showShortcutsHelp(); return; }
+    if (_gPending) {
+      _gPending = false; clearTimeout(_gTimer);
+      const dest = SHORTCUTS[e.key.toLowerCase()];
+      if (dest) { e.preventDefault(); location.hash = dest[0]; }
+      return;
+    }
+    if (e.key === "g") { _gPending = true; clearTimeout(_gTimer); _gTimer = setTimeout(() => { _gPending = false; }, 1200); }
+  });
+
   // ---------------------------------------------------------------- build
   async function viewBuild() {
     const B = state.build;
@@ -963,10 +994,26 @@
 
   // A modal overlay, appended to <body> so it floats above the app shell.
   function modal(content) {
+    const prevFocus = document.activeElement;   // so focus returns here on close
     const dialog = h("div", { class: "modal-dialog", role: "dialog", "aria-modal": "true", tabindex: "-1" }, content);
     const backdrop = h("div", { class: "modal-backdrop" }, dialog);
-    const close = () => { backdrop.remove(); document.removeEventListener("keydown", onKey); };
-    const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); close(); } };
+    const close = () => {
+      backdrop.remove();
+      document.removeEventListener("keydown", onKey);
+      if (prevFocus && prevFocus.focus) { try { prevFocus.focus(); } catch (e) { /* trigger gone */ } }
+    };
+    const focusables = () => Array.from(dialog.querySelectorAll(
+      'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'
+    )).filter((el) => el.offsetParent !== null);
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); close(); return; }
+      if (e.key !== "Tab") return;
+      const f = focusables();                       // keep Tab inside the dialog
+      if (!f.length) { e.preventDefault(); dialog.focus(); return; }
+      const first = f[0], last = f[f.length - 1], here = document.activeElement;
+      if (e.shiftKey && (here === first || here === dialog)) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && here === last) { e.preventDefault(); first.focus(); }
+    };
     backdrop.addEventListener("pointerdown", (e) => { if (e.target === backdrop) close(); });
     document.addEventListener("keydown", onKey);
     document.body.appendChild(backdrop);

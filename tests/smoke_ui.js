@@ -123,6 +123,33 @@ async function step(name, page, fn) {
     // the stub over-commits the node, so the meter must flag it red
     const over = await p.$(".cap-fill.cap-bad");
     if (!over) throw new Error("capacity meter did not flag over-commit");
+    await p.keyboard.press("Escape");   // close the confirm dialog for the next step
+    await p.waitForSelector(".modal-backdrop", { state: "detached", timeout: 5000 });
+  });
+  await step("modal focus-trap + restore focus", p, async () => {
+    await p.goto(`${BASE}/static/index.html#/labs/lab`, { waitUntil: "networkidle" });
+    await p.waitForSelector(".vm-panel", { timeout: 5000 });
+    await p.click('tr:has-text("lab-dc01") button:has-text("Connect")');
+    await p.waitForSelector(".cxn-modal", { timeout: 5000 });
+    await p.waitForTimeout(150);   // let the rAF focus land
+    const inModal = await p.evaluate(() => !!(document.activeElement && document.activeElement.closest(".modal-dialog")));
+    await p.keyboard.press("Escape");   // always clean up, even if a check fails
+    await p.waitForSelector(".modal-backdrop", { state: "detached", timeout: 5000 });
+    const restored = await p.evaluate(() => !!(document.activeElement && /Connect/.test(document.activeElement.textContent || "")));
+    if (!inModal) throw new Error("focus not inside the modal on open");
+    if (!restored) throw new Error("focus not restored to the trigger after close");
+  });
+  await step("keyboard shortcuts (g-nav + help)", p, async () => {
+    await p.goto(`${BASE}/static/index.html#/labs`, { waitUntil: "networkidle" });
+    await p.waitForSelector(".topbar", { timeout: 5000 });
+    await p.locator("body").click();   // ensure focus is on the page, not an input
+    await p.keyboard.press("g");
+    await p.keyboard.press("a");
+    await p.waitForFunction(() => location.hash === "#/about", null, { timeout: 3000 });
+    await p.keyboard.press("Shift+Slash");   // "?"
+    await p.waitForSelector(".sc-help", { timeout: 3000 });
+    await p.keyboard.press("Escape");
+    await p.waitForSelector(".modal-backdrop", { state: "detached", timeout: 5000 });
   });
   await step("connection banner on outage + recovery", p, async () => {
     await p.goto(`${BASE}/static/index.html#/labs`, { waitUntil: "networkidle" });
