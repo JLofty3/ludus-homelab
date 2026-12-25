@@ -653,7 +653,13 @@ kbd { font-family: ui-monospace, "Consolas", monospace; font-size: 0.8rem; paddi
 }
 @media (max-width: 640px) {
   :root { --gutter: 16px; }
-  .topbar { padding: calc(9px + env(safe-area-inset-top)) 16px 9px; gap: 9px 12px; }
+  /* A solid, full-bleed app bar on phones. The translucent desktop glass let the
+     bright aurora corners bleed through, which read as a floating rounded card
+     rather than a header that spans the screen. Opaque + no blur fixes that, and
+     the background paints up into the status-bar safe area so there's no gap. */
+  .topbar { padding: calc(9px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 9px max(16px, env(safe-area-inset-left));
+    gap: 9px 12px; width: 100%; border-radius: 0; margin: 0;
+    background: var(--surface-solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
   .brand-name { font-size: 1.22rem; }
   .brand-node { display: none; }
   .nav { order: 3; flex-basis: 100%; flex-wrap: nowrap; overflow-x: auto; gap: 2px;
