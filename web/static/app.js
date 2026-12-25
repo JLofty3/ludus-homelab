@@ -1709,8 +1709,9 @@
       input.addEventListener("input", () => { go.disabled = input.value !== id; });
       go.addEventListener("click", () => act(go, async () => {
         const r = await api("POST", `/api/labs/${enc}/action`, { action: "delete", confirm: input.value });
-        toast(r.message);
-        location.hash = "#/labs";
+        extra.replaceChildren();                       // dismiss the confirm panel
+        if (r.job) openDeleteProgress(id, r.job);       // show the deletion progress modal
+        else { toast(r.message); location.hash = "#/labs"; }
       }, "Deleting"));
       extra.replaceChildren(h("div", { class: "panel" }, h("h3", { text: `Delete ${id}` }),
         h("p", { text: "This deletes every VM in the lab and the lab itself. It can't be undone." }),
@@ -2381,6 +2382,57 @@
         if (!s.running) { stop(); toast(s.error || "Catalogue updated.", s.error ? "bad" : undefined); }
       }, 1200);
     }
+  }
+
+  // A progress modal for lab deletion. The rm-range job is opaque (no sub-steps),
+  // so this is an indeterminate bar with a ticking elapsed time - enough to show
+  // it's genuinely working - then a clear success or failure state. Dismissing it
+  // (Esc, backdrop, or "Run in background") leaves the deletion running and toasts
+  // when it finishes.
+  function openDeleteProgress(labId, jobId) {
+    const enc2 = encodeURIComponent(labId);
+    const fill = h("div", { class: "rp-fill rp-indet" });
+    const statusLine = h("div", { class: "rp-status", text: `Removing every VM in ${labId} and the lab itself\u2026 this can take a minute.` });
+    const elapsedEl = h("div", { class: "rp-elapsed muted small" });
+    const btn = h("button", { class: "btn btn-quiet", type: "button", text: "Run in background" });
+    const content = h("div", { class: "build-confirm rp-modal" },
+      h("h3", {}, icon("warning"), ` Deleting ${labId}`),
+      h("div", { class: "rp-bar" }, fill), statusLine, elapsedEl,
+      h("div", { class: "cxn-actions" }, btn));
+    const m = modal(content);
+    btn.onclick = () => m.close();   // dismiss; deletion keeps running and we still toast on finish
+
+    const t0 = Date.now();
+    let settled = false;
+    const fmt = (s) => s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`;
+    const tick = setInterval(() => {
+      if (!settled) elapsedEl.textContent = `Elapsed ${fmt(Math.round((Date.now() - t0) / 1000))}`;
+    }, 1000);
+
+    (async () => {
+      const j = await waitForJob(jobId, () => true);   // poll to completion whether or not the modal is open
+      settled = true; clearInterval(tick);
+      const failed = !j || j.status === "error";
+      const msg = (j && j.message) || (failed ? "Deletion failed." : "Lab deleted.");
+      if (!document.body.contains(content)) {           // ran in the background - just confirm
+        toast(msg, failed ? "bad" : undefined);
+        if (!failed && location.hash.startsWith("#/labs/" + enc2)) location.hash = "#/labs";
+        return;
+      }
+      fill.classList.remove("rp-indet");
+      fill.classList.add(failed ? "rp-bad" : "rp-ok");
+      fill.style.width = "100%";
+      statusLine.textContent = msg;
+      statusLine.className = "rp-status " + (failed ? "bad" : "ok");
+      if (failed) {
+        btn.textContent = "Close";                      // leave them on the lab to retry
+      } else {
+        btn.textContent = "Done";
+        const finish = () => { m.close(); location.hash = "#/labs"; };
+        btn.onclick = finish;
+        setTimeout(() => { if (document.body.contains(content)) finish(); }, 1400);
+      }
+    })();
   }
 
   function dangerPanel() {

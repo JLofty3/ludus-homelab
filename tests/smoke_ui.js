@@ -78,6 +78,8 @@ async function step(name, page, fn) {
     else if (u.match(/\/api\/refresh/)) body = REFRESH;
     else if (u.match(/\/stats/)) body = { enabled: true, vms: DETAIL.vms.map((v, i) => ({ id: 100 + i, name: v.name, on: true, status: "running", metrics: false })), metrics_error: null };
     else if (u.match(/\/log/)) body = { text: "" };
+    else if (u.match(/\/api\/jobs\//)) body = { status: "done", message: "Range lab removed." };
+    else if (u.match(/\/api\/labs\/[^/]+\/action/)) body = { message: "Deleting the lab.", job: "jdel" };
     else if (u.match(/\/api\/labs\/[^/]+$/)) body = DETAIL;
     else if (u.includes("/api/labs")) body = LABS;
     return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
@@ -98,6 +100,17 @@ async function step(name, page, fn) {
     await p.waitForSelector(".cxn-modal", { timeout: 5000 });
     if (!(await p.$('.cxn-modal button:has-text("Console")'))) throw new Error("Console button missing from connect modal");
     await p.keyboard.press("Escape");
+  });
+  await step("delete lab progress modal", p, async () => {
+    await p.goto(`${BASE}/static/index.html#/labs/lab`, { waitUntil: "networkidle" });
+    await p.waitForSelector(".vm-panel", { timeout: 5000 });
+    await p.locator('button:has-text("Delete lab")').first().click();   // toolbar button -> confirm panel
+    await p.waitForSelector("#del-confirm", { timeout: 5000 });
+    await p.fill("#del-confirm", "lab");
+    await p.click('.inline-form button:has-text("Delete lab")');        // confirm
+    await p.waitForSelector(".rp-modal", { timeout: 5000 });             // the deletion loading screen
+    await p.waitForSelector(".rp-fill.rp-ok", { timeout: 8000 });        // job completes -> success state
+    await p.waitForSelector(".modal-backdrop", { state: "detached", timeout: 5000 });   // auto-closes
   });
   await step("about view + version-drift banner", p, async () => {
     await p.goto(`${BASE}/static/index.html#/about`, { waitUntil: "networkidle" });

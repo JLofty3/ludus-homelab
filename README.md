@@ -431,6 +431,8 @@ still run at deploy time, since they depend on values only known then.)
   Proxmox itself or VMs you made outside it.
 - Each VM's **Connect** button shows copy-ready RDP/SSH logins and a **Console**
   button that opens its screen in the Proxmox noVNC console.
+- Deleting a lab shows a live progress modal while the VMs are torn down, then
+  returns you to the list - or you can let it finish in the background.
 - If the node becomes unreachable, a banner says so and clears itself when it
   recovers; if a `git pull` lands newer code than the running service, the About
   page says to restart it.
