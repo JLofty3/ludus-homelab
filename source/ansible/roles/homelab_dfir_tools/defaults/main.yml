@@ -1,6 +1,10 @@
 ---
 homelab_dfir_tools_dir: 'C:\Tools'
 
+# By default a tool that's already on the box is left alone, so a rebuild doesn't
+# re-download the whole kit. Set this true to pull the latest releases again.
+homelab_dfir_force_refresh: false
+
 # Chocolatey packages. A package that fails to install is reported at the end
 # of the run but does not fail the lab deploy.
 homelab_dfir_choco_packages:

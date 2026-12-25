@@ -152,6 +152,7 @@ reach the tools.
 | **Sysmon logging** | nothing extra | Windows | Rich Windows logging, fed into whichever SIEM you add (see below) |
 | **Realistic endpoint software** | nothing extra | Windows (never the DC) | Common user apps via Chocolatey — Chrome, Firefox, 7-Zip, Notepad++, VLC, PuTTY, Adobe Reader; package list editable in the role |
 | **Branded range wallpaper** | nothing extra | Windows (DC included) | A per-range, domain-branded enterprise/cyber desktop wallpaper, generated at build time, locked for all users, and re-asserted at logon so it overrides Ludus's default BGInfo wallpaper |
+| **Lab dashboard (on endpoints)** | nothing extra | Windows (DC included) | A "Lab Dashboard" desktop shortcut + local landing page listing this range's tool URLs (CALDERA, Velociraptor, Arkime, Wazuh, GHOSTS …) and logins, so a fresh lab is navigable from inside a VM. Addresses are resolved on-box from the VM's own subnet |
 | **DFIR workstation** | Windows VM, 6 GB, your choice of version | - | RDP `10.x.50.20`, `localuser` / `password`; tools in `C:\Tools` |
 | **GHOSTS user activity** | Ubuntu 24.04 VM, 6 GB: GHOSTS server + Grafana | Windows endpoints (never the DC) | GHOSTS UI `http://10.x.50.13:8080`; Grafana `http://10.x.50.13:3000`, `admin` / `admin` |
 | **BadBlood** | nothing extra (runs on the DC) | - | Thousands of random AD objects |

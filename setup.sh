@@ -133,6 +133,7 @@ for f in lab lab-update fix-kali lib/labcore.py web/server.py web/static/index.h
          source/ansible/roles/homelab_velociraptor_artifacts/tasks/main.yml \
          source/ansible/roles/homelab_choco_software/tasks/main.yml \
          source/ansible/roles/homelab_wallpaper/tasks/main.yml source/ansible/roles/homelab_wallpaper/files/Set-RangeWallpaper.ps1 \
+         source/ansible/roles/homelab_dashboard/tasks/main.yml source/ansible/roles/homelab_dashboard/files/Build-LabDashboard.ps1 \
          source/blueprints/custom/range-config.yml source/ansible/roles/homelab_ad_users/tasks/main.yml; do
   [[ -e "$HERE/$f" ]] || die "Missing $f next to setup.sh - unpack the whole ludus-homelab folder and run it from there."
 done

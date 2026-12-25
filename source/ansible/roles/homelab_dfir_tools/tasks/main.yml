@@ -4,12 +4,20 @@
     path: "{{ homelab_dfir_tools_dir }}"
     state: directory
 
-- name: Install Chocolatey packages
+- name: Install DFIR Chocolatey packages in one transaction
+  chocolatey.chocolatey.win_chocolatey:
+    name: "{{ homelab_dfir_choco_packages }}"
+    state: present
+  register: homelab_dfir_choco
+  ignore_errors: true
+
+- name: Fall back to installing them one by one if the batch failed
   chocolatey.chocolatey.win_chocolatey:
     name: "{{ item }}"
     state: present
   loop: "{{ homelab_dfir_choco_packages }}"
-  register: homelab_dfir_choco
+  when: homelab_dfir_choco is failed
+  register: homelab_dfir_choco_each
   ignore_errors: true
 
 - name: Write the installer settings
@@ -22,7 +30,10 @@
       zimmerman_script_url: "{{ homelab_dfir_zimmerman_script_url }}"
       github_tools: "{{ homelab_dfir_github_tools }}"
       pip_packages: "{{ homelab_dfir_pip_packages }}"
-      choco_failed: "{{ homelab_dfir_choco.results | selectattr('failed', 'defined') | selectattr('failed') | map(attribute='item') | list }}"
+      force_refresh: "{{ homelab_dfir_force_refresh | default(false) }}"
+      choco_failed: >-
+        {{ (homelab_dfir_choco_each.results | default([]) | selectattr('failed', 'defined') | selectattr('failed') | map(attribute='item') | list)
+           if (homelab_dfir_choco is failed) else [] }}
 
 - name: Copy the installer script
   ansible.windows.win_copy:

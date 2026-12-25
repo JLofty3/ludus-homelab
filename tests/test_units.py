@@ -4,6 +4,7 @@
 These cover the fiddly helpers that have bitten us before (VM ordering, the refresh
 state machine, input validation). Run via tests/run.sh or `python3 -m pytest`/unittest.
 """
+import json
 import os
 import sys
 import unittest
@@ -165,6 +166,44 @@ class ActivityLog(unittest.TestCase):
         server.ACTIVITY_FILE = "/this/does/not/exist/activity.jsonl"
         server.record_activity("JL", "build", "lab", True)   # must not raise
         self.assertEqual(server.activity_log(), [])
+
+
+class ToolsAndDashboard(unittest.TestCase):
+    def _cfg(self):
+        return {"ludus": [
+            {"vm_name": "r-dc01", "hostname": "DC01", "template": "win2022-server-x64", "vlan": 10,
+             "ip_last_octet": 10, "domain": {"fqdn": "test.lab", "role": "primary-dc"}, "roles": []},
+            {"vm_name": "r-ws01", "hostname": "WS01", "template": "win11-x64", "vlan": 10, "ip_last_octet": 11, "roles": []},
+            {"vm_name": "r-caldera", "hostname": "CALDERA", "template": "debian-12-x64-server-template", "vlan": 50,
+             "ip_last_octet": 15, "ansible_groups": [core.TOOLS_GROUP], "roles": ["homelab.homelab_caldera"]},
+        ]}
+
+    def test_tool_defs(self):
+        defs = core.tool_defs(self._cfg())
+        cald = next((d for d in defs if "CALDERA" in d["label"]), None)
+        self.assertIsNotNone(cald)
+        self.assertEqual(cald["url_template"], "http://{ip}:8888")
+        self.assertEqual((cald["vlan"], cald["octet"]), (50, 15))
+        self.assertEqual((cald["username"], cald["password"]), ("red", "admin"))
+
+    def test_tool_logins_formats_ip(self):
+        logins = core.tool_logins(self._cfg(), 7)
+        cald = next((d for d in logins if "CALDERA" in d["label"]), None)
+        self.assertEqual(cald["url"], "http://10.7.50.15:8888")
+        self.assertEqual(cald["ip"], "10.7.50.15")
+
+    def test_dashboard_addon_wires_windows_endpoints(self):
+        cfg = self._cfg()
+        core.apply_addons(cfg, ["dashboard"])
+        by = {v["vm_name"]: v for v in cfg["ludus"]}
+        # the Windows endpoints get the dashboard role...
+        self.assertIn("homelab.homelab_dashboard", str(core.role_names(by["r-ws01"])))
+        self.assertIn("homelab.homelab_dashboard", str(core.role_names(by["r-dc01"])))
+        # ...the tool server does not...
+        self.assertNotIn("homelab_dashboard", str(core.role_names(by["r-caldera"])))
+        # ...and the caldera tool def is carried in the role vars.
+        self.assertIn("http://{ip}:8888", json.dumps(cfg))
+        self.assertIn("homelab_dashboard_tools", json.dumps(cfg))
 
 
 class Health(unittest.TestCase):

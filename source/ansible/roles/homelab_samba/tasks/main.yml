@@ -8,6 +8,7 @@
       - samba-common-bin
     state: present
     update_cache: true
+    cache_valid_time: 3600
 
 - name: Create the share's system user
   ansible.builtin.user:

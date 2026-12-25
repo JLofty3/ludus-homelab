@@ -2,7 +2,9 @@
     Installs the DFIR toolset into one folder (default C:\Tools).
     Each tool is installed independently: a failed download is reported in the
     summary but never stops the rest, so the lab deploy always completes.
-    Safe to re-run; it refreshes everything to the latest release.
+    Safe to re-run. By default a tool that's already present is left alone, so a
+    rebuild doesn't re-download the whole kit; set force_refresh in the settings
+    to pull the latest releases again.
 #>
 param(
     [Parameter(Mandatory = $true)]
@@ -15,6 +17,7 @@ $ProgressPreference = 'SilentlyContinue'
 
 $settings = Get-Content -Raw -Path $SettingsPath | ConvertFrom-Json
 $dest = $settings.dest
+$force = [bool]$settings.force_refresh   # re-download even when a tool is already present
 $results = New-Object System.Collections.Generic.List[string]
 
 foreach ($pkg in @($settings.choco_failed)) {
@@ -35,6 +38,8 @@ function Invoke-Step {
 Invoke-Step 'Eric Zimmerman tools' {
     $ErrorActionPreference = 'Continue'
     $target = Join-Path $dest 'ZimmermanTools'
+    $have = @(Get-ChildItem -Path $target -Recurse -Filter '*.exe' -ErrorAction SilentlyContinue).Count
+    if (-not $force -and $have -gt 0) { return "(already present: $have programs — set force_refresh to re-download)" }
     $script = Join-Path $dest 'Get-ZimmermanTools.ps1'
     Invoke-WebRequest -UseBasicParsing -Uri $settings.zimmerman_script_url -OutFile $script
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Dest $target -NetVersion 9 | Out-Null
@@ -45,6 +50,11 @@ Invoke-Step 'Eric Zimmerman tools' {
 
 foreach ($tool in @($settings.github_tools)) {
     Invoke-Step $tool.name {
+        $target = Join-Path $dest $tool.name
+        if (-not $force -and (Test-Path $target) -and
+            @(Get-ChildItem -Path $target -Recurse -File -ErrorAction SilentlyContinue).Count -gt 0) {
+            return "(already present — set force_refresh to re-download)"
+        }
         $release = Invoke-RestMethod -UseBasicParsing `
             -Uri "https://api.github.com/repos/$($tool.repo)/releases/latest" `
             -Headers @{ 'User-Agent' = 'ludus-homelab' }
@@ -62,7 +72,6 @@ foreach ($tool in @($settings.github_tools)) {
         }
         $zip = Join-Path ([IO.Path]::GetTempPath()) $asset.name
         Invoke-WebRequest -UseBasicParsing -Uri $asset.browser_download_url -OutFile $zip
-        $target = Join-Path $dest $tool.name
         Expand-Archive -Path $zip -DestinationPath $target -Force
         Remove-Item -Path $zip -Force
         "$($release.tag_name) in $target"

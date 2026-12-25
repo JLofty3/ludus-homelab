@@ -1,0 +1,31 @@
+---
+# Writes a "Lab Dashboard" landing page + desktop shortcut on a Windows endpoint,
+# listing this range's tool URLs and logins. The tool list is passed in from the
+# lab builder (range-number-independent); the generator resolves each address on
+# the box. Best-effort - a problem here never fails the endpoint.
+- name: Create the lab folder
+  ansible.windows.win_file:
+    path: "{{ homelab_dashboard_dir }}"
+    state: directory
+
+- name: Write the dashboard data
+  ansible.windows.win_copy:
+    content: "{{ homelab_dashboard_data | to_nice_json }}"
+    dest: "{{ homelab_dashboard_dir }}\\dashboard-data.json"
+  vars:
+    homelab_dashboard_data:
+      tools: "{{ homelab_dashboard_tools }}"
+      domain: "{{ homelab_dashboard_domain | default('', true) }}"
+
+- name: Copy the dashboard generator
+  ansible.windows.win_copy:
+    src: Build-LabDashboard.ps1
+    dest: "{{ homelab_dashboard_dir }}\\Build-LabDashboard.ps1"
+
+- name: Build the dashboard page and desktop shortcut
+  ansible.windows.win_shell: >-
+    & '{{ homelab_dashboard_dir }}\Build-LabDashboard.ps1'
+    -DataPath '{{ homelab_dashboard_dir }}\dashboard-data.json'
+  register: homelab_dashboard_out
+  changed_when: true
+  failed_when: false

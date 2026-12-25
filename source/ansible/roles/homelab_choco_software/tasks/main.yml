@@ -3,20 +3,46 @@
 # real user machines - realistic process/telemetry for detection and real apps for
 # simulated user activity to drive. Best-effort: a flaky package (Chocolatey pulls
 # from upstream vendors whose download URLs drift) never fails the whole endpoint.
-- name: Install endpoint software with Chocolatey
-  chocolatey.chocolatey.win_chocolatey:
-    name: "{{ item.name | default(item) }}"
-    version: "{{ item.version | default(omit) }}"
-    state: present
+#
+# Unpinned packages install in ONE Chocolatey transaction - choco initialises and
+# hits the repo once instead of once per package, which is much faster than a
+# per-item loop on a box with several apps. If that batch trips over a single flaky
+# package we fall back to installing them one by one so the rest still land.
+# Version-pinned entries ({name, version}) install individually, since one version
+# can't apply to a whole batch.
+
+- name: Work out which Chocolatey packages are version-pinned
+  ansible.builtin.set_fact:
+    _choco: "{{ _choco | default([]) + [{'name': item.name | default(item), 'version': item.version | default(none)}] }}"
   loop: "{{ homelab_choco_packages }}"
-  register: homelab_choco_result
+
+- name: Install unpinned packages in one Chocolatey transaction
+  chocolatey.chocolatey.win_chocolatey:
+    name: "{{ _choco | rejectattr('version') | map(attribute='name') | list }}"
+    state: present
+  when: (_choco | rejectattr('version') | map(attribute='name') | list | length) > 0
+  register: homelab_choco_batch
   ignore_errors: true
 
-- name: Note any packages that didn't install
+- name: Fall back to installing the unpinned packages one by one if the batch failed
+  chocolatey.chocolatey.win_chocolatey:
+    name: "{{ item }}"
+    state: present
+  loop: "{{ _choco | rejectattr('version') | map(attribute='name') | list }}"
+  when: homelab_choco_batch is failed
+  ignore_errors: true
+
+- name: Install version-pinned packages individually
+  chocolatey.chocolatey.win_chocolatey:
+    name: "{{ item.name }}"
+    version: "{{ item.version }}"
+    state: present
+  loop: "{{ _choco | selectattr('version') | list }}"
+  when: (_choco | selectattr('version') | list | length) > 0
+  ignore_errors: true
+
+- name: Note if anything may have failed to install
   ansible.builtin.debug:
     msg: >-
-      Chocolatey packages that failed to install:
-      {{ homelab_choco_result.results
-         | selectattr('failed', 'defined') | selectattr('failed')
-         | map(attribute='item') | list }}
-  when: homelab_choco_result is defined
+      Chocolatey finished. If a package is missing it hit an upstream download
+      error - re-running the deploy usually clears it; check the task results above.

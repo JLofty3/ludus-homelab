@@ -16,6 +16,7 @@
       - acl                # setfacl, so Ansible can become the unprivileged caldera user
     state: present
     update_cache: true
+    cache_valid_time: 3600
 
 # CALDERA's magma web UI builds with Vite 7, which is ESM-only and needs
 # Node.js >= 20.19 / 22.12. Debian's own "nodejs" package is 18, too old - the
@@ -61,6 +62,7 @@
         name: nodejs
         state: present
         update_cache: true
+        cache_valid_time: 3600
 
     - name: Confirm Node.js and npm are installed
       ansible.builtin.command: "{{ item }} --version"

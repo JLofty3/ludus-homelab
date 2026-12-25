@@ -18,7 +18,7 @@ import tempfile
 
 import yaml
 
-VERSION = "1.36.0"
+VERSION = "1.37.0"
 LUDUS = os.environ.get("LUDUS_BIN", "ludus")
 KEY_FILES = [p for p in (os.environ.get("LAB_KEY_FILE"), "/root/.config/ludus-lab/env", "/etc/ludus-lab/env") if p]
 DEFAULT_ROUTER_TEMPLATE = "debian-13-x64-server-template"
@@ -1487,6 +1487,10 @@ ADDONS = [
      "detail": "Generates a per-range, domain-branded desktop wallpaper (enterprise/cyber style) on "
                "every Windows endpoint and forces it for all users, so each range looks distinct. The "
                "domain name is baked in at build time; colours and strapline are editable in the role."},
+    {"key": "dashboard", "title": "Lab dashboard (on endpoints)", "ram": 0, "requires_windows": True,
+     "detail": "Drops a 'Lab Dashboard' desktop shortcut and a local landing page on every Windows endpoint, "
+               "listing this range's tool URLs (CALDERA, Velociraptor, Arkime, Wazuh, GHOSTS ...) and their "
+               "logins, plus the standard accounts - so a freshly built lab is navigable from inside a VM."},
     {"key": "dfir", "title": "DFIR analyst workstation", "ram": 6,
      "detail": "A Windows VM with Eric Zimmerman's tools, Hayabusa, Chainsaw, Volatility 3, Sysinternals and Wireshark."},
     {"key": "ghosts", "title": "GHOSTS user activity", "ram": 6, "requires_windows": True,
@@ -1743,6 +1747,18 @@ def apply_addons(cfg, keys, dfir_template=None):
     # Tool servers go first so they're up before the agents try to enrol.
     cfg["ludus"] = new_vms + vms(cfg)
 
+    if "dashboard" in keys:
+        # A desktop landing page on every Windows endpoint listing this range's tool
+        # URLs + logins. Tool servers are in cfg["ludus"] now, so tool_defs sees them;
+        # the role fills each tool's IP on-box from its own subnet at deploy time.
+        defs = tool_defs(cfg)
+        dom = next((v["domain"]["fqdn"] for v in vms(cfg)
+                    if isinstance(v.get("domain"), dict) and v["domain"].get("fqdn")), "")
+        for vm in endpoints:
+            if os_family(vm.get("template")) == "windows":
+                add_role(vm, "homelab.homelab_dashboard",
+                         role_vars={"homelab_dashboard_tools": defs, "homelab_dashboard_domain": dom})
+
     network = cfg.get("network")
     if network and network.get("inter_vlan_default", "ACCEPT") != "ACCEPT":
         rules = network.get("rules") or []
@@ -1756,17 +1772,28 @@ def apply_addons(cfg, keys, dfir_template=None):
     return [a["title"] for a in ADDONS if a["key"] in keys], notes, vlan
 
 
-def tool_logins(cfg, range_number):
-    """[{label, url, username, password}] for the tool servers in a config."""
+def tool_defs(cfg):
+    """[{label, url_template, vlan, octet, username, password}] for the tool servers
+    in a config - everything except the IP, which depends on the range number Ludus
+    assigns at deploy. The Lab Dashboard role fills the IP in on-box from its subnet."""
     found = []
     for vm in vms(cfg):
         roles = " ".join(str(r) for r in role_names(vm))
         for marker, label, url, login in TOOL_ACCESS:
             if marker in roles:
-                ip = f"10.{range_number}.{vm.get('vlan')}.{vm.get('ip_last_octet')}"
                 user, password = login(vm.get("role_vars") or {})
-                found.append({"label": label, "url": url.format(ip=ip), "ip": ip,
-                              "username": user, "password": password})
+                found.append({"label": label, "url_template": url, "vlan": vm.get("vlan"),
+                              "octet": vm.get("ip_last_octet"), "username": user, "password": password})
+    return found
+
+
+def tool_logins(cfg, range_number):
+    """[{label, url, username, password}] for the tool servers in a config."""
+    found = []
+    for d in tool_defs(cfg):
+        ip = f"10.{range_number}.{d['vlan']}.{d['octet']}"
+        found.append({"label": d["label"], "url": d["url_template"].format(ip=ip), "ip": ip,
+                      "username": d["username"], "password": d["password"]})
     return found
 
 

@@ -10,6 +10,7 @@
       - gnupg
     state: present
     update_cache: true
+    cache_valid_time: 3600
 
 - name: Download the Adoptium (Temurin) signing key
   ansible.builtin.get_url:

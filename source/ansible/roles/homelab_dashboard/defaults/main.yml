@@ -1,0 +1,8 @@
+---
+homelab_dashboard_dir: 'C:\Lab'
+
+# Filled in by the lab builder: the range's tool servers (label, url_template with
+# an {ip} placeholder, vlan, octet, username, password) and the AD domain. Empty
+# here so the role is harmless if run standalone.
+homelab_dashboard_tools: []
+homelab_dashboard_domain: ""
