@@ -132,6 +132,13 @@ def main():
     except OSError:
         pass
 
+    # 7) health endpoint returns a status + checks
+    st, body = call("GET", "/api/health", auth)
+    rep = json.loads(body) if st == 200 else {}
+    check("GET /api/health -> 200", st == 200)
+    check("health has a status", rep.get("status") in ("ok", "warn", "critical", "unknown"))
+    check("health has checks", isinstance(rep.get("checks"), list) and len(rep["checks"]) >= 1)
+
     print(f"\n{'PASS' if not FAILS else 'FAIL: ' + ', '.join(FAILS)}")
     sys.exit(1 if FAILS else 0)
 

@@ -415,6 +415,7 @@
   function clearTimers() { state.timers.forEach(clearInterval); state.timers = []; state.templatePoll = null; }
 
   // ---------------------------------------------------------------- shell
+  const healthDot = h("a", { class: "topbar-health", href: "#/updates", title: "Node health", "aria-label": "Node health", hidden: true });
   const cpuMeter = h("div", { class: "host-mem", title: "CPU usage on the node" });
   const memMeter = h("div", { class: "host-mem", title: "Memory in use on the node" });
   const diskMeter = h("div", { class: "host-mem", title: "VM storage in use on the node" });
@@ -464,6 +465,13 @@
       fillStat(vmStat, "server", (o.running_vms != null) ? `${o.running_vms} VM${o.running_vms === 1 ? "" : "s"} running` : "");
       fillStat(upStat, "clock", fmtUptime(o.uptime));
     } catch { /* the meters are a nicety */ }
+    try {
+      const hp = await api("GET", "/api/health");
+      const bad = hp.status === "warn" || hp.status === "critical";
+      healthDot.hidden = !bad;
+      healthDot.className = "topbar-health " + (hp.status === "critical" ? "bad" : hp.status === "warn" ? "warn" : "ok");
+      healthDot.title = bad ? `Node health: ${hp.status} — click for details` : "Node health: OK";
+    } catch { /* health is best-effort */ }
   }
 
   let lastSection = null;   // which tab is mounted, so the view transition plays
@@ -482,7 +490,7 @@
         state.admin ? link("#/people", "People", "people", "people") : null,
         link("#/updates", "Updates", "updates", "download"),
         link("#/about", "About", "about", "info")),
-      h("div", { class: "host-meters" }, cpuMeter, memMeter, diskMeter, vmStat, upStat),
+      h("div", { class: "host-meters" }, cpuMeter, memMeter, diskMeter, vmStat, upStat, healthDot),
       themeToggle(),
       h("div", { class: "who" }, h("span", { class: "who-name", text: state.user }),
         h("button", { class: "btn btn-quiet", type: "button", text: "Sign out", onclick: signOut })),
@@ -2245,6 +2253,31 @@
     return panel;
   }
 
+  // System health: the node watchdog's latest read (NIC errors, memory, disk,
+  // load), polled while the page is open.
+  function healthPanel() {
+    const body = h("div", {}, loadingBar("Checking…"));
+    const panel = h("div", { class: "panel" }, h("h3", {}, icon("eye"), " System health"), body);
+    const cls = (s) => s === "critical" ? "bad" : s === "warn" ? "warn" : s === "ok" ? "ok" : "unknown";
+    const word = (s) => ({ ok: "All good", warn: "Needs attention", critical: "Problem detected" })[s] || "Unknown";
+    const load = async () => {
+      let rep;
+      try { rep = await api("GET", "/api/health"); }
+      catch (e) { body.replaceChildren(h("div", { class: "notice bad", text: e.message })); return; }
+      body.replaceChildren(
+        h("div", { class: "health-overall " + cls(rep.status) },
+          h("span", { class: "health-dot " + cls(rep.status) }), h("strong", { text: word(rep.status) })),
+        h("ul", { class: "health-list" }, (rep.checks || []).map((c) =>
+          h("li", { class: "health-item" },
+            h("span", { class: "health-dot " + cls(c.status) }),
+            h("div", { class: "health-main" }, h("b", { text: c.label }), h("span", { class: "muted", text: " · " + c.value }),
+              c.detail ? h("div", { class: "muted small", text: c.detail }) : null)))));
+    };
+    load();
+    every(15000, () => { if (document.querySelector(".health-list") || document.querySelector(".panel")) load(); });
+    return panel;
+  }
+
   // Live progress for a catalogue refresh: POST starts it, then we poll
   // GET /api/refresh and show which source it's syncing until it finishes.
   function openRefreshProgress(initial) {
@@ -2376,7 +2409,7 @@
   async function viewUpdates() {
     const panel = h("div", { class: "panel" }, loadingBar("Loading…"));
     shell("updates", h("div", { class: "detail" }, h("h1", {}, icon("download"), " Updates"),
-      panel, refreshPanel(), activityPanel(), featureRequestPanel(), state.admin ? dangerPanel() : null));
+      panel, healthPanel(), refreshPanel(), activityPanel(), featureRequestPanel(), state.admin ? dangerPanel() : null));
     let u;
     try { u = await api("GET", "/api/updates"); }
     catch (e) { panel.replaceChildren(h("div", { class: "notice bad", text: e.message })); return; }

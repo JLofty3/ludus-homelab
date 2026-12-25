@@ -360,6 +360,145 @@ def activity_log(limit=50):
 
 
 # --------------------------------------------------------------------------
+# Health watchdog. Samples node resources the web user can read without root
+# (/proc/net/dev error counters, memory, load, disk) and flags trouble - most
+# importantly a NIC that's throwing errors, which is how the e1000e "hardware
+# unit hang" shows up. A background thread samples periodically and logs status
+# transitions to the activity log, so a degrade is caught even when nobody's
+# looking. Each reader is a separate function so tests can stub them.
+# --------------------------------------------------------------------------
+_health_lock = threading.Lock()
+_health_state = {"status": "unknown", "checks": [], "ts": 0}
+_net_prev = {"ts": 0, "counters": {}}
+
+_WORST = {"ok": 0, "unknown": 1, "warn": 2, "critical": 3}
+
+
+def _read_net_counters():
+    """{iface: {rx_err, rx_drop, tx_err, tx_drop}} from /proc/net/dev (no root)."""
+    out = {}
+    try:
+        with open("/proc/net/dev") as fh:
+            for line in fh.readlines()[2:]:
+                name, _, rest = line.partition(":")
+                name = name.strip()
+                if not name or name == "lo":
+                    continue
+                f = rest.split()
+                if len(f) >= 16:
+                    out[name] = {"rx_err": int(f[2]), "rx_drop": int(f[3]),
+                                 "tx_err": int(f[10]), "tx_drop": int(f[11])}
+    except OSError:
+        pass
+    return out
+
+
+def _mem_avail_frac():
+    total, avail = core.host_memory_gb()
+    return (avail / total) if (total and avail is not None) else None
+
+
+def _load_ratio():
+    try:
+        return os.getloadavg()[0] / (os.cpu_count() or 1)
+    except (OSError, AttributeError):
+        return None
+
+
+def _disk_free_frac(path="/"):
+    try:
+        s = os.statvfs(path)
+        return (s.f_bavail / s.f_blocks) if s.f_blocks else None
+    except OSError:
+        return None
+
+
+def compute_health():
+    """One health snapshot: a worst-of status plus a per-check breakdown."""
+    checks = []
+
+    # NIC errors: compare against the previous sample so we report the rate of new
+    # errors, not the lifetime total (which is meaningless after a long uptime).
+    now = time.time()
+    cur = _read_net_counters()
+    prev = _net_prev.get("counters") or {}
+    had_prev = bool(prev)
+    worst_iface, new_errs = None, 0
+    for iface, c in cur.items():
+        p = prev.get(iface)
+        if not p:
+            continue
+        d = (c["rx_err"] - p["rx_err"]) + (c["tx_err"] - p["tx_err"]) \
+            + (c["rx_drop"] - p["rx_drop"]) + (c["tx_drop"] - p["tx_drop"])
+        if d > new_errs:
+            new_errs, worst_iface = d, iface
+    _net_prev["counters"] = cur
+    _net_prev["ts"] = now
+    if not had_prev:
+        checks.append({"key": "nic", "label": "Network", "status": "ok", "value": "watching", "detail": "Baseline taken."})
+    elif new_errs <= 0:
+        checks.append({"key": "nic", "label": "Network", "status": "ok", "value": "no errors", "detail": "No NIC errors since the last check."})
+    else:
+        st = "critical" if new_errs >= 20 else "warn"
+        checks.append({"key": "nic", "label": "Network", "status": st, "value": f"{new_errs} new errors",
+                       "detail": f"{worst_iface} reported {new_errs} new error/drop events — check the NIC (e1000e hang?)."})
+
+    frac = _mem_avail_frac()
+    if frac is not None:
+        st = "critical" if frac < 0.05 else "warn" if frac < 0.12 else "ok"
+        checks.append({"key": "mem", "label": "Memory", "status": st, "value": f"{round(frac * 100)}% free",
+                       "detail": "Very little memory free." if st != "ok" else "Plenty of memory free."})
+
+    free = _disk_free_frac("/")
+    if free is not None:
+        st = "critical" if free < 0.03 else "warn" if free < 0.10 else "ok"
+        checks.append({"key": "disk", "label": "Disk", "status": st, "value": f"{round(free * 100)}% free",
+                       "detail": "Root filesystem nearly full." if st != "ok" else "Root filesystem has room."})
+
+    ratio = _load_ratio()
+    if ratio is not None:
+        st = "critical" if ratio > 4 else "warn" if ratio > 2 else "ok"
+        checks.append({"key": "load", "label": "CPU load", "status": st, "value": f"{ratio:.2f}× cores",
+                       "detail": "Load is well above the core count." if st != "ok" else "Load is healthy."})
+
+    status = "ok"
+    for c in checks:
+        if _WORST[c["status"]] > _WORST[status]:
+            status = c["status"]
+    return {"status": status, "checks": checks, "ts": now}
+
+
+def health_report(max_age=35):
+    """Cached health, recomputed when stale. Used by the endpoint and the sampler."""
+    with _health_lock:
+        fresh = _health_state["ts"] and (time.time() - _health_state["ts"]) < max_age
+        if fresh:
+            return dict(_health_state)
+    rep = compute_health()
+    with _health_lock:
+        _health_state.clear()
+        _health_state.update(rep)
+    return dict(rep)
+
+
+def _health_sampler():
+    prev = None
+    while True:
+        try:
+            rep = compute_health()
+            with _health_lock:
+                _health_state.clear()
+                _health_state.update(rep)
+            if prev and prev != rep["status"] and rep["status"] in ("warn", "critical"):
+                record_activity("system", "health", "node", rep["status"] != "critical",
+                                f"Node health is {rep['status']}.")
+            prev = rep["status"]
+        except Exception:   # noqa: BLE001 - a watchdog must never crash the server
+            pass
+        time.sleep(30)
+
+
+# --------------------------------------------------------------------------
 # Proxmox API, via a scoped read-only+guest-agent token created at setup.
 # Powers live stats, node storage, and password resets. Everything degrades
 # gracefully when no token is configured.
@@ -1669,6 +1808,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         ("GET", r"/api/refresh", "refresh_status", True),
         ("POST", r"/api/reset", "reset", True),
         ("GET", r"/api/activity", "activity", True),
+        ("GET", r"/api/health", "health", True),
         ("GET", r"/api/jobs/(?P<job_id>[0-9a-f]+)", "job", True),
     ]
 
@@ -1876,6 +2016,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def api_activity(self, user):
         self._json(200, {"items": activity_log()})
 
+    def api_health(self, user):
+        self._json(200, health_report())
+
     def api_labs(self, user):
         self._json(200, labs_payload())
 
@@ -1965,6 +2108,7 @@ def main():
         httpd.ssl_ctx = ctx
         scheme = "https"
     print(f"Lab launcher web GUI {core.VERSION} listening on {scheme}://{BIND}:{PORT}", flush=True)
+    threading.Thread(target=_health_sampler, daemon=True).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

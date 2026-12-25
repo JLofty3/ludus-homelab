@@ -167,6 +167,61 @@ class ActivityLog(unittest.TestCase):
         self.assertEqual(server.activity_log(), [])
 
 
+class Health(unittest.TestCase):
+    def setUp(self):
+        self._saved = (server._mem_avail_frac, server._disk_free_frac, server._load_ratio, server._read_net_counters)
+        server._net_prev.clear(); server._net_prev.update({"ts": 0, "counters": {}})
+        # healthy defaults; individual tests override
+        server._mem_avail_frac = lambda: 0.5
+        server._disk_free_frac = lambda path="/": 0.5
+        server._load_ratio = lambda: 0.5
+        server._read_net_counters = lambda: {"nic0": {"rx_err": 0, "rx_drop": 0, "tx_err": 0, "tx_drop": 0}}
+
+    def tearDown(self):
+        (server._mem_avail_frac, server._disk_free_frac, server._load_ratio, server._read_net_counters) = self._saved
+
+    def _status_of(self, key):
+        return {c["key"]: c["status"] for c in server.compute_health()["checks"]}.get(key)
+
+    def test_all_ok(self):
+        self.assertEqual(server.compute_health()["status"], "ok")
+
+    def test_memory_thresholds(self):
+        server._mem_avail_frac = lambda: 0.08
+        self.assertEqual(self._status_of("mem"), "warn")
+        server._mem_avail_frac = lambda: 0.02
+        self.assertEqual(self._status_of("mem"), "critical")
+
+    def test_disk_thresholds(self):
+        server._disk_free_frac = lambda path="/": 0.05
+        self.assertEqual(self._status_of("disk"), "warn")
+        server._disk_free_frac = lambda path="/": 0.01
+        self.assertEqual(self._status_of("disk"), "critical")
+
+    def test_load_thresholds(self):
+        server._load_ratio = lambda: 3.0
+        self.assertEqual(self._status_of("load"), "warn")
+        server._load_ratio = lambda: 5.0
+        self.assertEqual(self._status_of("load"), "critical")
+
+    def test_nic_error_delta(self):
+        # first sample = baseline (ok), second sample with new errors = warn/critical
+        server.compute_health()
+        server._read_net_counters = lambda: {"nic0": {"rx_err": 3, "rx_drop": 0, "tx_err": 2, "tx_drop": 0}}
+        self.assertEqual(self._status_of("nic"), "warn")
+        server._read_net_counters = lambda: {"nic0": {"rx_err": 30, "rx_drop": 0, "tx_err": 5, "tx_drop": 0}}
+        self.assertEqual(self._status_of("nic"), "critical")
+
+    def test_worst_of(self):
+        server._disk_free_frac = lambda path="/": 0.01   # critical
+        self.assertEqual(server.compute_health()["status"], "critical")
+
+    def test_missing_reader_is_graceful(self):
+        server._mem_avail_frac = lambda: None   # skipped, no crash
+        rep = server.compute_health()
+        self.assertNotIn("mem", [c["key"] for c in rep["checks"]])
+
+
 class RefreshStatus(unittest.TestCase):
     def setUp(self):
         self._saved = dict(server._refresh_state)

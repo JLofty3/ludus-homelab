@@ -32,6 +32,11 @@ const REFRESH = { running: false, phase: "idle", started_at: 0, finished_at: 0, 
 const ACTIVITY = { items: [
   { ts: Date.now() / 1000 - 30, user: "JL", action: "build", target: "lab", ok: true, detail: "Build started for lab." },
   { ts: Date.now() / 1000 - 600, user: "JL", action: "power_off", target: "lab", ok: false, detail: "ludus power off failed" }] };
+const HEALTH = { status: "warn", ts: Date.now() / 1000, checks: [
+  { key: "nic", label: "Network", status: "warn", value: "3 new errors", detail: "nic0 reported 3 new error/drop events — check the NIC (e1000e hang?)." },
+  { key: "mem", label: "Memory", status: "ok", value: "22% free", detail: "Plenty of memory free." },
+  { key: "disk", label: "Disk", status: "ok", value: "67% free", detail: "Root filesystem has room." },
+  { key: "load", label: "CPU load", status: "ok", value: "0.30× cores", detail: "Load is healthy." }] };
 const CATALOG = { labs: [{ blueprint: "soc-lab", title: "SOC Lab", blurb: "Blue-team detection range", kind: "lab", known: true, fields: [], note: null, single: false }], addons: [], apps: [], dfir_field: null };
 const pvm = (h2, ip, os, ram, oct, tags) => ({ name: h2, hostname: h2, ip, os, ram, octet: oct, tags: tags || [] });
 // Deliberately over-committed (needs 58, only 14 free) so the capacity meter goes red.
@@ -69,6 +74,7 @@ async function step(name, page, fn) {
     else if (u.includes("/api/catalog")) body = CATALOG;
     else if (u.match(/\/api\/plan/)) body = PLAN;
     else if (u.includes("/api/activity")) body = ACTIVITY;
+    else if (u.includes("/api/health")) body = HEALTH;
     else if (u.match(/\/api\/refresh/)) body = REFRESH;
     else if (u.match(/\/stats/)) body = { enabled: true, vms: DETAIL.vms.map((v, i) => ({ id: 100 + i, name: v.name, on: true, status: "running", metrics: false })), metrics_error: null };
     else if (u.match(/\/log/)) body = { text: "" };
@@ -100,6 +106,7 @@ async function step(name, page, fn) {
   await step("updates view + refresh progress modal", p, async () => {
     await p.goto(`${BASE}/static/index.html#/updates`, { waitUntil: "networkidle" });
     await p.waitForSelector('button:has-text("Refresh catalogue")', { timeout: 5000 });
+    await p.waitForSelector(".health-list", { timeout: 5000 });     // health panel rendered
     await p.waitForSelector(".activity-list", { timeout: 5000 });   // activity panel rendered
     await p.click('button:has-text("Refresh catalogue")');
     await p.waitForSelector(".rp-modal", { timeout: 5000 });
