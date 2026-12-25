@@ -235,7 +235,9 @@ LOCAL_USER_RE = re.compile(r"^[a-z][a-z0-9_-]{1,30}$")
 STATE_HOME = os.path.dirname(os.path.abspath(TMP_DIR))
 ACCOUNTS_FILE = os.path.join(STATE_HOME, "accounts.json")
 SETUP_FLAG = os.path.join(STATE_HOME, "setup-done")
+ACTIVITY_FILE = os.path.join(STATE_HOME, "activity.jsonl")
 ACCOUNTS_LOCK = threading.Lock()
+ACTIVITY_LOCK = threading.Lock()
 
 
 def load_accounts():
@@ -309,6 +311,52 @@ def mark_setup_done():
             fh.write("done\n")
     except OSError:
         pass
+
+
+def record_activity(user, action, target, ok, detail=""):
+    """Append one line to the activity log: who did what to which lab, and whether
+    it worked. A plain audit trail for the actions that change or destroy things -
+    best-effort, never raises (the action itself matters more than logging it)."""
+    rec = {"ts": time.time(), "user": user or "?", "action": action or "?",
+           "target": target or "", "ok": bool(ok), "detail": (detail or "")[:300]}
+    try:
+        with ACTIVITY_LOCK:
+            with open(ACTIVITY_FILE, "a") as fh:
+                fh.write(json.dumps(rec) + "\n")
+            # keep the file from growing forever: trim to the last 800 when it passes 1000
+            try:
+                with open(ACTIVITY_FILE) as fh:
+                    count = sum(1 for _ in fh)
+                if count > 1000:
+                    with open(ACTIVITY_FILE) as fh:
+                        lines = fh.readlines()[-800:]
+                    tmp = ACTIVITY_FILE + ".new"
+                    with open(tmp, "w") as fh:
+                        fh.writelines(lines)
+                    os.replace(tmp, ACTIVITY_FILE)
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
+def activity_log(limit=50):
+    """The most recent activity records, newest first."""
+    try:
+        with open(ACTIVITY_FILE) as fh:
+            lines = fh.readlines()[-limit:]
+    except OSError:
+        return []
+    out = []
+    for line in reversed(lines):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            pass
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -1620,6 +1668,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         ("POST", r"/api/refresh", "refresh", True),
         ("GET", r"/api/refresh", "refresh_status", True),
         ("POST", r"/api/reset", "reset", True),
+        ("GET", r"/api/activity", "activity", True),
         ("GET", r"/api/jobs/(?P<job_id>[0-9a-f]+)", "job", True),
     ]
 
@@ -1801,13 +1850,31 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self._is_admin():
             raise ApiError(403, "Only the admin account can reset the node.")
         body = self._body()
-        self._json(200, reset_node(body.get("level"), body.get("confirm")))
+        level = str((body or {}).get("level") or "")
+        try:
+            result = reset_node(body.get("level"), body.get("confirm"))
+        except Exception as exc:
+            record_activity(user, "reset:" + level, "node", False, str(exc))
+            raise
+        record_activity(user, "reset:" + level, "node", True, result.get("message") if isinstance(result, dict) else "")
+        self._json(200, result)
 
     def api_plan(self, user):
         self._json(200, plan_payload(self._body()))
 
     def api_build(self, user):
-        self._json(200, build_lab(self._body()))
+        body = self._body()
+        target = str((body or {}).get("range_id") or (body or {}).get("blueprint") or "")
+        try:
+            result = build_lab(body)
+        except Exception as exc:
+            record_activity(user, "build", target, False, str(exc))
+            raise
+        record_activity(user, "build", result.get("range_id") or target, True, result.get("message"))
+        self._json(200, result)
+
+    def api_activity(self, user):
+        self._json(200, {"items": activity_log()})
 
     def api_labs(self, user):
         self._json(200, labs_payload())
@@ -1831,7 +1898,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._json(200, snapshots_payload(id))
 
     def api_lab_action(self, user, id):
-        self._json(200, lab_action(id, self._body()))
+        body = self._body()
+        action = str((body or {}).get("action") or "action")
+        try:
+            result = lab_action(id, body)
+        except Exception as exc:
+            record_activity(user, action, id, False, str(exc))
+            raise
+        record_activity(user, action, id, True, result.get("message") if isinstance(result, dict) else "")
+        self._json(200, result)
 
     def api_job(self, user, job_id):
         self._json(200, job_status(job_id))

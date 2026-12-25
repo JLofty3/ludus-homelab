@@ -504,6 +504,17 @@ details[open] > summary::before { transform: rotate(90deg); }
 .conn-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid color-mix(in oklab, var(--bad) 35%, transparent); border-top-color: var(--bad); animation: rp-spin 0.8s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .conn-spin { animation: none; } .conn-banner { animation: none; } }
 
+/* recent-activity list */
+.activity-list { list-style: none; display: grid; gap: 0; margin: 0; padding: 0; }
+.activity-item { display: flex; align-items: flex-start; gap: 11px; padding: 10px 4px; border-bottom: 1px solid var(--line-soft); }
+.activity-item:last-child { border-bottom: none; }
+.activity-ico { flex: none; display: inline-flex; margin-top: 1px; }
+.activity-ico .ico { width: 16px; height: 16px; color: var(--ok); }
+.activity-item.bad .activity-ico .ico { color: var(--bad); }
+.activity-main { flex: 1; min-width: 0; }
+.activity-detail { word-break: break-word; }
+.activity-when { flex: none; white-space: nowrap; }
+
 .spinner { width: 15px; height: 15px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; display: inline-block; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 

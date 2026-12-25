@@ -134,6 +134,39 @@ class BuildDrift(unittest.TestCase):
         self.assertFalse(server._build_is_stale())
 
 
+class ActivityLog(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self._tmp = tempfile.NamedTemporaryFile(suffix=".jsonl", delete=False)
+        self._tmp.close()
+        self._saved = server.ACTIVITY_FILE
+        server.ACTIVITY_FILE = self._tmp.name
+
+    def tearDown(self):
+        server.ACTIVITY_FILE = self._saved
+        os.unlink(self._tmp.name)
+
+    def test_record_and_read_newest_first(self):
+        server.record_activity("JL", "build", "lab", True, "Build started")
+        server.record_activity("JL", "power_off", "lab", False, "boom")
+        items = server.activity_log()
+        self.assertEqual(len(items), 2)
+        self.assertEqual(items[0]["action"], "power_off")   # newest first
+        self.assertFalse(items[0]["ok"])
+        self.assertEqual(items[1]["action"], "build")
+        self.assertTrue(items[1]["ok"])
+
+    def test_limit(self):
+        for i in range(10):
+            server.record_activity("JL", f"a{i}", "lab", True)
+        self.assertEqual(len(server.activity_log(limit=3)), 3)
+
+    def test_never_raises_on_bad_path(self):
+        server.ACTIVITY_FILE = "/this/does/not/exist/activity.jsonl"
+        server.record_activity("JL", "build", "lab", True)   # must not raise
+        self.assertEqual(server.activity_log(), [])
+
+
 class RefreshStatus(unittest.TestCase):
     def setUp(self):
         self._saved = dict(server._refresh_state)

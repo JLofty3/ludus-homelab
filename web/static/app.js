@@ -2209,6 +2209,42 @@
       h("div", { class: "toolbar" }, go));
   }
 
+  // Recent activity: a plain audit trail of the actions that change or destroy
+  // things (builds, power, snapshots, resets), newest first.
+  function activityPanel() {
+    const body = h("div", {}, loadingBar("Loading…"));
+    const panel = h("div", { class: "panel" }, h("h3", {}, icon("clock"), " Recent activity"), body);
+    const relTime = (ts) => {
+      const s = Math.max(0, Date.now() / 1000 - ts);
+      if (s < 60) return "just now";
+      if (s < 3600) return Math.floor(s / 60) + "m ago";
+      if (s < 86400) return Math.floor(s / 3600) + "h ago";
+      return Math.floor(s / 86400) + "d ago";
+    };
+    const label = (a) => ({ build: "Built", power_on: "Powered on", power_off: "Powered off",
+      testing_start: "Started testing", testing_stop: "Stopped testing", redeploy: "Rebuilt", abort: "Aborted build",
+      snapshot_create: "Took a snapshot", snapshot_revert: "Reverted a snapshot", delete: "Deleted lab",
+      reset_os_password: "Reset a password", reset_domain_password: "Reset a domain password",
+      "reset:labs": "Deleted all labs", "reset:full": "Reset everything" })[a.action] || a.action;
+    (async () => {
+      let items;
+      try { items = (await api("GET", "/api/activity")).items; }
+      catch (e) { body.replaceChildren(h("div", { class: "notice bad", text: e.message })); return; }
+      if (!items || !items.length) {
+        body.replaceChildren(h("p", { class: "muted", text: "Nothing yet. Builds, power changes, snapshots and resets show up here." }));
+        return;
+      }
+      body.replaceChildren(h("ul", { class: "activity-list" }, items.map((a) =>
+        h("li", { class: "activity-item" + (a.ok ? "" : " bad") },
+          h("span", { class: "activity-ico" }, icon(a.ok ? "check" : "warning")),
+          h("div", { class: "activity-main" },
+            h("div", {}, h("b", { text: label(a) }), a.target ? h("span", { class: "muted", text: " · " + a.target }) : null),
+            a.detail ? h("div", { class: "activity-detail muted small", text: a.detail }) : null),
+          h("span", { class: "activity-when muted small", text: relTime(a.ts) })))));
+    })();
+    return panel;
+  }
+
   // Live progress for a catalogue refresh: POST starts it, then we poll
   // GET /api/refresh and show which source it's syncing until it finishes.
   function openRefreshProgress(initial) {
@@ -2340,7 +2376,7 @@
   async function viewUpdates() {
     const panel = h("div", { class: "panel" }, loadingBar("Loading…"));
     shell("updates", h("div", { class: "detail" }, h("h1", {}, icon("download"), " Updates"),
-      panel, refreshPanel(), featureRequestPanel(), state.admin ? dangerPanel() : null));
+      panel, refreshPanel(), activityPanel(), featureRequestPanel(), state.admin ? dangerPanel() : null));
     let u;
     try { u = await api("GET", "/api/updates"); }
     catch (e) { panel.replaceChildren(h("div", { class: "notice bad", text: e.message })); return; }

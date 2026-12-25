@@ -29,6 +29,9 @@ const ABOUT = { app: { name: "BASTION", version: "1.30.1", build: "abc1234", cha
 ABOUT.app.stale = true; ABOUT.app.disk_build = "def5678";  // exercise the version-drift banner
 const UPDATES = { git: true, version: "1.30.1", latest: "1.30.1", newer: false, repo: "JLofty3/ludus-homelab", command: "git pull", web_update: false };
 const REFRESH = { running: false, phase: "idle", started_at: 0, finished_at: 0, error: null, sources: [], total: 0, done: 0, elapsed: 0, message: "" };
+const ACTIVITY = { items: [
+  { ts: Date.now() / 1000 - 30, user: "JL", action: "build", target: "lab", ok: true, detail: "Build started for lab." },
+  { ts: Date.now() / 1000 - 600, user: "JL", action: "power_off", target: "lab", ok: false, detail: "ludus power off failed" }] };
 const CATALOG = { labs: [{ blueprint: "soc-lab", title: "SOC Lab", blurb: "Blue-team detection range", kind: "lab", known: true, fields: [], note: null, single: false }], addons: [], apps: [], dfir_field: null };
 const pvm = (h2, ip, os, ram, oct, tags) => ({ name: h2, hostname: h2, ip, os, ram, octet: oct, tags: tags || [] });
 // Deliberately over-committed (needs 58, only 14 free) so the capacity meter goes red.
@@ -65,6 +68,7 @@ async function step(name, page, fn) {
     else if (u.includes("/api/updates")) body = UPDATES;
     else if (u.includes("/api/catalog")) body = CATALOG;
     else if (u.match(/\/api\/plan/)) body = PLAN;
+    else if (u.includes("/api/activity")) body = ACTIVITY;
     else if (u.match(/\/api\/refresh/)) body = REFRESH;
     else if (u.match(/\/stats/)) body = { enabled: true, vms: DETAIL.vms.map((v, i) => ({ id: 100 + i, name: v.name, on: true, status: "running", metrics: false })), metrics_error: null };
     else if (u.match(/\/log/)) body = { text: "" };
@@ -96,6 +100,7 @@ async function step(name, page, fn) {
   await step("updates view + refresh progress modal", p, async () => {
     await p.goto(`${BASE}/static/index.html#/updates`, { waitUntil: "networkidle" });
     await p.waitForSelector('button:has-text("Refresh catalogue")', { timeout: 5000 });
+    await p.waitForSelector(".activity-list", { timeout: 5000 });   // activity panel rendered
     await p.click('button:has-text("Refresh catalogue")');
     await p.waitForSelector(".rp-modal", { timeout: 5000 });
     await p.keyboard.press("Escape");

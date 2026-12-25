@@ -48,6 +48,13 @@ core.check_connection = lambda: None
 
 import server  # noqa: E402
 
+# keep the audit log in a writable temp file (the real path isn't writable in CI)
+server.ACTIVITY_FILE = os.path.join("/tmp", f"smoke-activity-{os.getpid()}.jsonl")
+try:
+    os.unlink(server.ACTIVITY_FILE)
+except OSError:
+    pass
+
 FAILS = []
 
 
@@ -111,6 +118,19 @@ def main():
         check("refresh had no error", final.get("error") in (None, ""))
         check("refresh synced all sources", final.get("done") == final.get("total") == len(_SOURCES))
         check("refresh reports 'up to date'", "up to date" in final.get("message", "").lower())
+
+    # 6) activity log: an action is recorded and reported newest-first
+    st, _ = call("POST", "/api/labs/lab/action", {**auth, "Content-Type": "application/json"}, body=b'{"action":"power_on"}')
+    check("POST lab action -> 200", st == 200)
+    time.sleep(0.3)
+    st, body = call("GET", "/api/activity", auth)
+    items = json.loads(body).get("items", []) if st == 200 else []
+    check("GET /api/activity -> 200 with items", st == 200 and isinstance(items, list) and len(items) >= 1)
+    check("newest activity is the power_on we just did", items and items[0].get("action") == "power_on" and items[0].get("ok") is True)
+    try:
+        os.unlink(server.ACTIVITY_FILE)
+    except OSError:
+        pass
 
     print(f"\n{'PASS' if not FAILS else 'FAIL: ' + ', '.join(FAILS)}")
     sys.exit(1 if FAILS else 0)
