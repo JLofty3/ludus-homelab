@@ -386,6 +386,21 @@ a new `id`) and `range-config.yml`, then re-run `./setup.sh`. It appears in the
 GUI and the menu straight away. The range config format is documented at
 <https://docs.ludus.cloud/docs/configuration>.
 
+## Speeding up lab spin-up
+
+The provisioning roles are already tuned to waste less time on each deploy:
+Chocolatey apps install in one batched call (with a per-package fallback), apt
+roles reuse the package cache for an hour (`cache_valid_time`), and the DFIR
+toolkit skips any tool that's already present on a rebuild.
+
+The biggest single win is **template baking** - pre-installing the common desktop
+apps into the Proxmox template so every lab that uses it comes up without
+re-running those installs. `tools/bake-template.sh` does this by cloning an
+existing template and adding one Packer provisioner; run it on the node and see
+[`tools/bake-template.README.md`](tools/bake-template.README.md) for the full
+workflow. (Per-range things - domain join, agent enrolment, SIEM/EDR servers -
+still run at deploy time, since they depend on values only known then.)
+
 ## About the web GUI
 
 - It runs as the `ludus-lab-web` systemd service, under its own `ludus-lab` user,

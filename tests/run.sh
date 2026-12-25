@@ -18,9 +18,10 @@ step() {
 
 step "python syntax"   python3 -m py_compile lib/labcore.py web/server.py web/mcp_server.py
 step "js syntax"       node --check web/static/app.js
-step "shell syntax"    bash -n setup.sh
+step "shell syntax"    bash -n setup.sh tools/bake-template.sh
 step "range configs"   python3 tests/validate_range_configs.py
 step "unit tests"      python3 -m unittest tests.test_units
+step "bake template"   bash tests/test_bake_template.sh
 step "server smoke"    python3 tests/smoke_server.py
 
 # Browser smoke test: needs Playwright + a static server. Skip cleanly if absent.
