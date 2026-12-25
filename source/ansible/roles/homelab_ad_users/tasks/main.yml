@@ -1,25 +1,32 @@
 ---
-# Create realistic domain users on the primary DC. Ludus promotes the domain and
-# makes a Domain Admin, but no ordinary users - this adds them so you have
-# something to hunt, phish, lock out, or escalate from. Best-effort: a hiccup on
-# one account never fails the range.
-- name: Create domain users and department groups
+# Give the domain a realistic population. Ludus promotes the domain and makes a
+# Domain Admin, but no ordinary users, OUs or structure - an empty domain with
+# nothing to hunt, enumerate, phish or escalate from. This adds:
+#   * real named users spread across department OUs and groups
+#   * a handful of deliberate misconfigurations (opt out with ad_users_vulns):
+#       - a kerberoastable service account (has an SPN)
+#       - an AS-REP-roastable user (Kerberos pre-auth disabled)
+#       - an over-permissive ACL (a normal user granted GenericAll over the svc acct)
+# Best-effort throughout: a hiccup on any one object never fails the range.
+- name: Populate the domain - users in department OUs, groups, and deliberate misconfigurations
   # Values go in as typed parameters, never interpolated into the script body, so
-  # a password or group name can't break the script or inject PowerShell.
+  # a password, name or group can't break the script or inject PowerShell.
   ansible.windows.win_powershell:
     parameters:
       Count: "{{ ad_users_count | int }}"
       Password: "{{ ad_users_password }}"
       GroupsJson: "{{ ad_users_groups | to_json }}"
+      Vulns: "{{ ad_users_vulns | bool }}"
     script: |
-      param([int]$Count, [string]$Password, [string]$GroupsJson)
+      param([int]$Count, [string]$Password, [string]$GroupsJson, [bool]$Vulns)
       $ErrorActionPreference = 'Stop'
       Import-Module ActiveDirectory
 
       $password = ConvertTo-SecureString $Password -AsPlainText -Force
-      $depts    = ConvertFrom-Json $GroupsJson
+      $depts    = @(ConvertFrom-Json $GroupsJson)
       $domain   = Get-ADDomain
-      $usersDN  = "CN=Users," + $domain.DistinguishedName
+      $root     = $domain.DistinguishedName
+      $dns      = $domain.DNSRoot
 
       $first = 'James','Mary','Robert','Patricia','John','Jennifer','Michael','Linda','David',
                'Elizabeth','William','Barbara','Richard','Susan','Joseph','Jessica','Thomas',
@@ -28,13 +35,21 @@
                'Martinez','Hernandez','Lopez','Gonzalez','Wilson','Anderson','Taylor','Moore',
                'Jackson','Martin','Lee','Thompson','White','Harris','Clark','Lewis','Walker'
 
+      # --- Department OUs + groups (the group lives in its OU) --------------------
+      $deptOU = @{}
       foreach ($d in $depts) {
+        if (-not (Get-ADOrganizationalUnit -Filter "Name -eq '$d'" -SearchBase $root -SearchScope OneLevel -ErrorAction SilentlyContinue)) {
+          try { New-ADOrganizationalUnit -Name $d -Path $root -ProtectedFromAccidentalDeletion $false -ErrorAction Stop } catch { }
+        }
+        $deptOU[$d] = "OU=$d,$root"
         if (-not (Get-ADGroup -Filter "Name -eq '$d'" -ErrorAction SilentlyContinue)) {
-          New-ADGroup -Name $d -GroupScope Global -Path $usersDN -ErrorAction SilentlyContinue
+          try { New-ADGroup -Name $d -GroupScope Global -Path $deptOU[$d] -ErrorAction Stop } catch { }
         }
       }
 
+      # --- Named users, round-robin across the departments -----------------------
       $made = 0
+      $createdSams = @()
       for ($i = 0; $i -lt $Count; $i++) {
         $f = $first[$i % $first.Count]
         $l = $last[[math]::Floor($i / $first.Count) % $last.Count]
@@ -44,21 +59,66 @@
           $n++; $try = "$sam$n"
         }
         $sam = $try
+        $dept = if ($depts.Count -gt 0) { $depts[$i % $depts.Count] } else { $null }
+        $path = if ($dept) { $deptOU[$dept] } else { $root }
         try {
-          New-ADUser -Name ("{0} {1}" -f $f, $l) -GivenName $f -Surname $l `
-            -SamAccountName $sam -UserPrincipalName ("$sam@" + $domain.DNSRoot) `
-            -AccountPassword $password -Enabled $true -Path $usersDN -ErrorAction Stop
-          if ($depts.Count -gt 0) {
-            Add-ADGroupMember -Identity $depts[$i % $depts.Count] -Members $sam -ErrorAction SilentlyContinue
+          $userArgs = @{
+            Name              = ("{0} {1}" -f $f, $l)
+            GivenName         = $f
+            Surname           = $l
+            SamAccountName    = $sam
+            UserPrincipalName = "$sam@$dns"
+            AccountPassword   = $password
+            Enabled           = $true
+            Path              = $path
+            ErrorAction       = 'Stop'
           }
-          $made++
+          if ($dept) { $userArgs['Department'] = $dept }
+          New-ADUser @userArgs
+          if ($dept) { Add-ADGroupMember -Identity $dept -Members $sam -ErrorAction SilentlyContinue }
+          $made++; $createdSams += $sam
         } catch { }
       }
-      Write-Output "ad_users created: $made of $Count"
+
+      # --- Deliberate misconfigurations (classic attack paths) -------------------
+      if ($Vulns) {
+        $itOU = if ($deptOU.ContainsKey('IT')) { $deptOU['IT'] } else { $root }
+
+        # a) Kerberoastable service account: a user with a Service Principal Name.
+        try {
+          if (-not (Get-ADUser -Filter "SamAccountName -eq 'svc-sql'" -ErrorAction SilentlyContinue)) {
+            New-ADUser -Name 'svc-sql' -SamAccountName 'svc-sql' -UserPrincipalName "svc-sql@$dns" `
+              -AccountPassword $password -Enabled $true -Path $itOU -Description 'SQL service account' `
+              -ServicePrincipalNames @("MSSQLSvc/sql.$dns:1433") -PasswordNeverExpires $true -ErrorAction Stop
+          }
+        } catch { }
+
+        # b) AS-REP-roastable user: Kerberos pre-authentication turned off.
+        try {
+          if ($createdSams.Count -gt 0) {
+            Set-ADAccountControl -Identity $createdSams[0] -DoesNotRequirePreAuth $true -ErrorAction SilentlyContinue
+          }
+        } catch { }
+
+        # c) Over-permissive ACL: grant a normal user GenericAll over the service
+        #    account - a ready-made privilege-escalation path to practise finding.
+        try {
+          $svc = Get-ADUser -Identity 'svc-sql' -ErrorAction SilentlyContinue
+          if ($svc -and $createdSams.Count -gt 1) {
+            $attacker = Get-ADUser -Identity $createdSams[1]
+            $svcPath  = "AD:\$($svc.DistinguishedName)"
+            $acl  = Get-Acl -Path $svcPath
+            $rule = New-Object System.DirectoryServices.ActiveDirectoryAccessRule(
+              $attacker.SID,
+              [System.DirectoryServices.ActiveDirectoryRights]::GenericAll,
+              [System.Security.AccessControl.AccessControlType]::Allow)
+            $acl.AddAccessRule($rule)
+            Set-Acl -Path $svcPath -AclObject $acl
+          }
+        } catch { }
+      }
+
+      Write-Output "ad_users: created $made of $Count users; vulns=$Vulns"
   register: ad_users_result
   failed_when: false
   no_log: true   # the password is a parameter; keep it out of the logs
-
-- name: Report how many users were created
-  ansible.builtin.debug:
-    msg: "{{ ad_users_result.output | default(['(ad_users role did not run)']) }}"

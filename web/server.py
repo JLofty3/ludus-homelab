@@ -984,7 +984,7 @@ def compose(body):
         raise ApiError(400, str(exc))
     # Judge add-on applicability against the config the lab's own apply produces
     # from these options - not the raw blueprint, which is empty for the Custom
-    # lab. This is what makes GHOSTS/BadBlood/etc. available once you've added a
+    # lab. This is what makes GHOSTS/CALDERA/etc. available once you've added a
     # DC or a Windows endpoint.
     try:
         applied = core.applied_base(bp_id, base, options)

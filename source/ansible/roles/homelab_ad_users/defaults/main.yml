@@ -1,15 +1,20 @@
 ---
-# How many domain users to create.
-ad_users_count: 15
+# How many named domain users to create (spread across the department OUs below).
+ad_users_count: 25
 
 # The password every created user gets (meets the default AD complexity policy).
 # Fine for an isolated lab; change it if you like.
 ad_users_password: "Password123!"
 
-# Department groups the users are spread across (created if missing).
+# Department OUs + groups the users are spread across (each created if missing).
 ad_users_groups:
   - IT
   - HR
   - Finance
   - Sales
   - Operations
+
+# Seed a few deliberate, classic AD misconfigurations to attack and detect:
+# a kerberoastable service account, an AS-REP-roastable user, and an
+# over-permissive ACL. Set to false for a clean, vuln-free domain.
+ad_users_vulns: true

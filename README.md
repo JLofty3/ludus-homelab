@@ -24,7 +24,7 @@ exactly the same labs.
 |---|---|---|---|
 | **Single VM sandbox** | One machine to tinker with, behind the router so it has internet. No domain, no extra network | **Any Windows or Linux OS**, hostname, RAM, CPUs, and apps to pre-install | ~4 GB + what you give it |
 | **Basic Active Directory** | A DC, Windows workstation(s), Kali on its own VLAN | Domain name, DC / workstation / member server **versions**, 1-4 workstations, add a member server, drop Kali, install Office | ~18 GB / ~13 GB |
-| **Custom (build your own)** | Whatever you compose: 0-2 domain controllers, 0-5 workstations, 0-3 member servers, 0-3 Linux boxes and Kali — with or without a domain | **Number of each** machine, run a domain or not, per-type **versions**, **AD users** to create, Office, drop Kali. Stack any add-on on top | depends what you pick |
+| **Custom (build your own)** | Whatever you compose: 0-2 domain controllers, 0-5 workstations, 0-3 member servers, 0-3 Linux boxes and Kali — with or without a domain | **Number of each** machine, run a domain or not, per-type **versions**, Office, drop Kali. Stack any add-on on top | depends what you pick |
 | **GOAD** (Game of Active Directory) | The official Ludus GOAD blueprint: 3 domains across 2 forests, 5 Windows servers, Kali | Drop Kali, RAM profile (Windows versions stay on the tested Server 2022 build) | ~46 GB / ~26 GB |
 | **Linux networking** | Web, app, database and jump servers across DMZ, internal and management VLANs, with the Ludus router as the firewall | **Distro and version**, 1-3 web and app servers, drop DB or jump box, segmented or open firewall, RAM per server | ~10 GB |
 | **Detection lab** | A domain, Windows endpoint(s) and a MITRE CALDERA server, for purple-teaming: generate ATT&CK-mapped activity and hunt it in your SIEM | **Emulation engine** (Atomic Red Team, CALDERA, or both), domain name, DC / endpoint **versions**, 1-3 endpoints | ~20 GB (both) / ~16 GB (atomic only) |
@@ -41,11 +41,16 @@ so "just a DC" or "just a workstation" are a couple of clicks), choose whether
 they form a domain, and stack add-ons on top. On any domain field, the dice/↻
 button next to *Domain name* rolls a fresh themed name.
 
-**About domain users.** Creating a domain controller gets you the domain and a
-single *Domain Admin* — Ludus does not create ordinary user accounts, and a bare
-workstation has only its local account. To get realistic accounts, set *Domain
-users to create* in the Custom lab, or add the **Realistic AD users** add-on to
-any lab with a domain (BadBlood is the heavier option, for thousands of objects).
+**About domain users.** Ludus itself only creates a *Domain Admin* — a bare,
+empty domain with nothing to hunt, enumerate or escalate from. So every lab with
+a domain is **automatically populated** with a realistic Active Directory: ~25
+named users spread across department OUs (IT, HR, Finance, Sales, Operations) and
+groups, plus a few deliberate, classic misconfigurations to practise on — a
+kerberoastable service account (`svc-sql`), an AS-REP-roastable user, and an
+over-permissive ACL (a normal user granted `GenericAll` over the service account).
+No toggle, no checkbox — it just happens. Everyone gets the password
+`Password123!`. To turn the misconfigurations off (or change the count), set
+`ad_users_vulns: false` / `ad_users_count` in the `homelab_ad_users` role vars.
 
 RAM figures include the small router VM Ludus adds to every lab. Labs you aren't
 using can be powered off from *Manage my labs* and they stop using RAM.
@@ -155,8 +160,10 @@ reach the tools.
 | **Lab dashboard (on endpoints)** | nothing extra | Windows (DC included) | A "Lab Dashboard" desktop shortcut + local landing page listing this range's tool URLs (CALDERA, Velociraptor, Arkime, Wazuh, GHOSTS …) and logins, so a fresh lab is navigable from inside a VM. Addresses are resolved on-box from the VM's own subnet |
 | **DFIR workstation** | Windows VM, 6 GB, your choice of version | - | RDP `10.x.50.20`, `localuser` / `password`; tools in `C:\Tools` |
 | **GHOSTS user activity** | Ubuntu 24.04 VM, 6 GB: GHOSTS server + Grafana | Windows endpoints (never the DC) | GHOSTS UI `http://10.x.50.13:8080`; Grafana `http://10.x.50.13:3000`, `admin` / `admin` |
-| **BadBlood** | nothing extra (runs on the DC) | - | Thousands of random AD objects |
-| **Realistic AD users** | nothing extra (runs on the DC) | - | A set of real domain accounts in department groups, password `Password123!` |
+
+(Realistic AD users, department OUs/groups and a few deliberate misconfigurations
+are **not** add-ons — they're created automatically on every lab that has a
+domain. See *About domain users* above.)
 
 The last two are **realism** add-ons rather than tooling. **GHOSTS** drives
 simulated user behaviour (browsing, documents, email, command-line activity)
@@ -172,9 +179,7 @@ per-range desktop wallpaper at build time with this range's domain name on it
 (enterprise/cyber style) and forces it for every user on every Windows box, so each
 range looks distinct. It's locked via policy and re-asserted by a logon task so it
 overrides Ludus's default BGInfo wallpaper (whose logon re-apply is disabled) — the
-colours and strapline are editable in `homelab_wallpaper`. **BadBlood** fills the domain
-with thousands of realistic users, groups, OUs and ACLs the first time it runs —
-only offered on labs that have an Active Directory domain. GHOSTS is only offered
+colours and strapline are editable in `homelab_wallpaper`. GHOSTS is only offered
 on labs that have a Windows endpoint. The builder greys out any add-on when the
 lab can't take it and says why.
 

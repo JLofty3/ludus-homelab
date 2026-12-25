@@ -177,7 +177,7 @@
   }
   const ADDON_LOGO = { elastic: "elastic", wazuh: "wazuh", velociraptor: "velociraptor",
     arkime: "arkime", caldera: "caldera", atomic: "atomic", sysmon: "sysmon",
-    software: "chocolatey", wallpaper: "wallpaper", dfir: "dfir", ghosts: "ghosts", badblood: "badblood" };
+    software: "chocolatey", wallpaper: "wallpaper", dfir: "dfir", ghosts: "ghosts" };
   function addonLogo(key, cls) { return logo(ADDON_LOGO[key] || "tool", cls); }
   function toolLogo(label, cls) {   // TOOL_ACCESS label -> logo key
     const s = String(label || "").toLowerCase();

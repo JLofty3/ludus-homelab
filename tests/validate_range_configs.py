@@ -29,7 +29,7 @@ PASSWORD = "Sup3rSecret!"
 # Vendored (git) roles register under the homelab namespace, so a config must
 # never reference them bare - that's the "role does not exist" build failure.
 VENDORED_BARE = {"ludus_velociraptor_server", "ludus_velociraptor_client",
-                 "ludus_ghosts_server", "ludus_ghosts_client", "ludus_badblood"}
+                 "ludus_ghosts_server", "ludus_ghosts_client"}
 ADDON_SINGLES = list(core.ADDON_KEYS)   # every add-on, so new ones are covered automatically
 ADDON_COMBOS = [["caldera", "atomic"], ["elastic", "sysmon"],
                 ["velociraptor", "arkime"], ["caldera", "atomic", "velociraptor", "elastic"]]

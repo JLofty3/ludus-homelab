@@ -18,7 +18,7 @@ import tempfile
 
 import yaml
 
-VERSION = "1.39.0"
+VERSION = "1.40.0"
 LUDUS = os.environ.get("LUDUS_BIN", "ludus")
 KEY_FILES = [p for p in (os.environ.get("LAB_KEY_FILE"), "/root/.config/ludus-lab/env", "/etc/ludus-lab/env") if p]
 DEFAULT_ROUTER_TEMPLATE = "debian-13-x64-server-template"
@@ -787,9 +787,6 @@ def schema_custom(cfg):
         {"key": "dc_template", "type": "template", "catalog": "windows_server",
          "label": "Domain controller version", "default": OS_CATALOGS["windows_server"][0][1],
          "show_if": "domain_controllers"},
-        {"key": "ad_users", "type": "int", "label": "Domain users to create", "min": 0, "max": 50,
-         "default": 0, "show_if": "domain_controllers",
-         "help": "Realistic user accounts in the domain. Ludus only makes a Domain Admin; this adds the rest."},
         {"key": "workstations", "type": "int", "label": "Windows workstations", "min": 0, "max": 5,
          "default": 1, "rerender": True, "help": "About 6 GB each. Domain-joined if you have a DC."},
         {"key": "ws_template", "type": "template", "catalog": "windows_client",
@@ -837,8 +834,6 @@ def apply_custom(cfg, o):
         defaults = cfg.setdefault("defaults", {})
         defaults.setdefault("ad_domain_functional_level", "WinThreshold")
         defaults.setdefault("ad_forest_functional_level", "WinThreshold")
-    if dcs and o.get("ad_users", 0) > 0:
-        add_role(dcs[0], "homelab.homelab_ad_users", None, {"ad_users_count": o["ad_users"]})
 
     for i in range(1, o["workstations"] + 1):
         win = {"sysprep": True}
@@ -1345,11 +1340,12 @@ KNOWN_LABS = [
      "schema": schema_ad_basic, "apply": apply_ad_basic},
     {"suffix": "/custom", "title": "Custom lab (build your own)", "range_id": "lab", "builder": True,
      "blurb": "Compose a network from parts: choose how many domain controllers, workstations, member "
-              "servers and Linux boxes, run a domain or not, add real AD users and Kali. Want just a lone "
+              "servers and Linux boxes, run a domain or not, and add Kali. Want just a lone "
               "DC or a single workstation? Set the others to zero. Stack any add-ons on top.",
-     "note": "Set domain controllers to 0 for standalone/workgroup machines. 'Domain users to create' adds "
-             "real accounts (Ludus itself only makes a Domain Admin). Everything lands on one LAN with Kali "
-             "on its own VLAN; add a SIEM, EDR or CALDERA from the add-ons just like any other lab.",
+     "note": "Set domain controllers to 0 for standalone/workgroup machines. Any domain is automatically "
+             "populated with realistic users, department OUs, groups and a few deliberate misconfigurations "
+             "to practise on. Everything lands on one LAN with Kali on its own VLAN; add a SIEM, EDR or "
+             "CALDERA from the add-ons just like any other lab.",
      "schema": schema_custom, "apply": apply_custom},
     {"suffix": "/detection-lab", "title": "Detection lab", "range_id": "det",
      "blurb": "A purple-team range: a domain, Windows endpoints and a MITRE CALDERA server, with "
@@ -1496,12 +1492,6 @@ ADDONS = [
     {"key": "ghosts", "title": "GHOSTS user activity", "ram": 6, "requires_windows": True,
      "detail": "Simulated user behaviour driven from a Linux server, with a client on each Windows endpoint. "
                "Heavy: ~12 GB of Docker images and a bundled LLM."},
-    {"key": "badblood", "title": "BadBlood (random AD objects)", "ram": 0, "requires_dc": True,
-     "detail": "Fills the domain with thousands of realistic users, groups, OUs and ACLs. Runs on the domain controller."},
-    {"key": "ad_users", "title": "Realistic AD users", "ram": 0, "requires_dc": True,
-     "detail": "Creates a handful of real domain user accounts in department groups on the domain controller - "
-               "Ludus itself only makes a Domain Admin. A controllable alternative to BadBlood's thousands "
-               "(the Custom lab lets you pick the exact number)."},
 ]
 ADDON_KEYS = [a["key"] for a in ADDONS]
 
@@ -1720,16 +1710,6 @@ def apply_addons(cfg, keys, dfir_template=None):
                 add_role(vm, "homelab.ludus_ghosts_client",
                          (server["vm_name"], "homelab.ludus_ghosts_server"))
 
-    if "badblood" in keys:
-        for dc in primary_dcs(cfg):
-            # BadBlood runs last on the DC: it clones from GitHub and adds thousands of AD objects.
-            add_role(dc, "homelab.ludus_badblood")
-
-    if "ad_users" in keys:
-        # A controllable set of real domain users (the role's default count) on the DC.
-        for dc in primary_dcs(cfg):
-            add_role(dc, "homelab.homelab_ad_users")
-
     if "dfir" in keys:
         new_vms.append({
             "vm_name": "{{ range_id }}-dfir01",
@@ -1840,6 +1820,17 @@ def applied_base(blueprint_id, base_cfg, options):
     return cfg
 
 
+def populate_domains(cfg):
+    """Every domain gets a realistic population automatically - Ludus itself only
+    creates a Domain Admin, which is an unrealistic, empty domain with nothing to
+    hunt, enumerate or escalate from. This adds real users in department OUs,
+    nested groups, and a few deliberate misconfigurations (a kerberoastable service
+    account, an AS-REP-roastable user, an over-permissive ACL) to attack and detect,
+    on each primary DC. Opt out by editing the homelab_ad_users role vars."""
+    for dc in primary_dcs(cfg):
+        add_role(dc, "homelab.homelab_ad_users")
+
+
 def build_lab_config(blueprint_id, base_cfg, options, addons=(), dfir_template=None,
                      ram_profile="standard", timezone=None):
     """Return (cfg, info) for a blueprint plus the user's choices. Options must be validated."""
@@ -1848,6 +1839,7 @@ def build_lab_config(blueprint_id, base_cfg, options, addons=(), dfir_template=N
     if lab:
         lab["apply"](cfg, options)
     titles, notes, tools_vlan = apply_addons(cfg, addons, dfir_template)
+    populate_domains(cfg)   # realistic AD on every DC, automatically
     standard, lean = ram_profiles(cfg)
     if ram_profile == "lean" and lean is not None:
         apply_ram_profile(cfg, "lean")
@@ -1922,12 +1914,12 @@ def build_time_estimate(cfg, states):
         fam = os_family(vm.get("template"))
         vm_min = 12 if fam == "windows" else 6
         role = (vm.get("domain") or {}).get("role")
-        if role in ("primary-dc", "alt-dc"):
+        if role == "primary-dc":
+            vm_min += 12   # dcpromo + reboots + realistic AD population (users, OUs, misconfigs)
+        elif role == "alt-dc":
             vm_min += 10   # dcpromo + reboots
         elif role == "member":
             vm_min += 4    # domain join
-        if "badblood" in names:
-            vm_min += 8    # thousands of AD objects
         if "homelab_minecraft" in names:
             vm_min += 8    # install Java + download the server jar
         elif "homelab_jellyfin" in names:

@@ -206,6 +206,49 @@ class ToolsAndDashboard(unittest.TestCase):
         self.assertIn("homelab_dashboard_tools", json.dumps(cfg))
 
 
+class DomainPopulation(unittest.TestCase):
+    def _cfg(self):
+        return {"ludus": [
+            {"vm_name": "r-dc01", "hostname": "DC01", "template": "win2022-server-x64", "vlan": 10,
+             "ip_last_octet": 10, "domain": {"fqdn": "test.lab", "role": "primary-dc"}, "roles": []},
+            {"vm_name": "r-ws01", "hostname": "WS01", "template": "win11-x64", "vlan": 10,
+             "ip_last_octet": 11, "domain": {"fqdn": "test.lab", "role": "member"}, "roles": []},
+            {"vm_name": "r-lin", "hostname": "LIN", "template": "debian-12-x64-server-template",
+             "vlan": 10, "ip_last_octet": 12, "roles": []},
+        ]}
+
+    def test_primary_dc_gets_ad_users(self):
+        cfg = self._cfg()
+        core.populate_domains(cfg)
+        by = {v["vm_name"]: v for v in cfg["ludus"]}
+        self.assertIn("homelab.homelab_ad_users", str(core.role_names(by["r-dc01"])))
+        # members and standalone boxes are left alone
+        self.assertNotIn("homelab_ad_users", str(core.role_names(by["r-ws01"])))
+        self.assertNotIn("homelab_ad_users", str(core.role_names(by["r-lin"])))
+
+    def test_idempotent(self):
+        cfg = self._cfg()
+        core.populate_domains(cfg)
+        core.populate_domains(cfg)
+        dc = next(v for v in cfg["ludus"] if v["vm_name"] == "r-dc01")
+        self.assertEqual([str(r) for r in core.role_names(dc)].count("homelab.homelab_ad_users"), 1)
+
+    def test_no_domain_is_untouched(self):
+        cfg = {"ludus": [{"vm_name": "s-01", "hostname": "S01", "template": "win11-x64",
+                          "vlan": 10, "ip_last_octet": 10, "roles": []}]}
+        core.populate_domains(cfg)
+        self.assertNotIn("homelab_ad_users", json.dumps(cfg))
+
+    def test_old_controls_are_gone(self):
+        # the manual AD controls were removed in favour of automatic population
+        self.assertNotIn("ad_users", core.ADDON_KEYS)
+        self.assertNotIn("badblood", core.ADDON_KEYS)
+        custom = core.known_lab("/custom")
+        schema = custom["schema"]
+        fields = schema({}) if callable(schema) else schema
+        self.assertFalse(any(f.get("key") == "ad_users" for f in fields))
+
+
 class Health(unittest.TestCase):
     def setUp(self):
         self._saved = (server._mem_avail_frac, server._disk_free_frac, server._load_ratio, server._read_net_counters)
