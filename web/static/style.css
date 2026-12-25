@@ -491,6 +491,19 @@ details[open] > summary::before { transform: rotate(90deg); }
 .toast.bad { border-left-color: var(--bad); box-shadow: var(--shadow-pop); }
 @keyframes toast-in { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
 
+/* connection-status banner (node reachable / unreachable) */
+.conn-banner { position: fixed; bottom: 20px; left: 50%; transform: translate(-50%, 0); z-index: 1200;
+  display: flex; align-items: center; gap: 9px; padding: 9px 17px; border-radius: 999px;
+  font-size: 0.9rem; font-weight: 600; -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
+  box-shadow: var(--shadow-pop); animation: conn-in 0.3s cubic-bezier(0.2,0.7,0.2,1); }
+@keyframes conn-in { from { opacity: 0; transform: translate(-50%, 10px); } to { opacity: 1; transform: translate(-50%, 0); } }
+.conn-banner[hidden] { display: none; }
+.conn-banner.down { background: color-mix(in oklab, var(--bad) 20%, var(--surface-solid)); border: 1px solid var(--bad); color: var(--bad); }
+.conn-banner.up { background: color-mix(in oklab, var(--ok) 18%, var(--surface-solid)); border: 1px solid var(--ok); color: var(--ok); }
+.conn-banner .ico { width: 16px; height: 16px; }
+.conn-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid color-mix(in oklab, var(--bad) 35%, transparent); border-top-color: var(--bad); animation: rp-spin 0.8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .conn-spin { animation: none; } .conn-banner { animation: none; } }
+
 .spinner { width: 15px; height: 15px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; display: inline-block; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 

@@ -252,11 +252,47 @@
     constructor(status, data) { super((data && data.error) || `Request failed (${status})`); this.status = status; this.data = data || {}; }
   }
 
+  // Connection monitor: a persistent banner while the node is unreachable, so an
+  // outage (NIC hang, reboot, service restart) reads as one clear "retrying" state
+  // instead of a scatter of one-off "Can't reach" toasts - and clears itself on
+  // recovery. Detection is entirely client-side: any transport failure from api()
+  // means the node is unreachable; any response (even an error status) means it's
+  // back. Debounced so a single blip doesn't flash the banner.
+  let _connDown = false, _connFails = 0, _connEl = null, _connHide = null;
+  function _connBanner() {
+    if (!_connEl) {
+      _connEl = h("div", { class: "conn-banner", role: "status", "aria-live": "polite", hidden: true });
+      document.body.appendChild(_connEl);
+    }
+    return _connEl;
+  }
+  function setConnDown() {
+    _connFails++;
+    if (_connDown || _connFails < 2) return;   // ignore the first failure (debounce)
+    _connDown = true;
+    const el = _connBanner();
+    clearTimeout(_connHide);
+    el.hidden = false; el.className = "conn-banner down";
+    el.replaceChildren(h("span", { class: "conn-spin" }), h("span", { text: "Can't reach the node — retrying…" }));
+  }
+  function setConnUp() {
+    _connFails = 0;
+    if (!_connDown) return;
+    _connDown = false;
+    const el = _connBanner();
+    el.className = "conn-banner up";
+    el.replaceChildren(icon("check"), h("span", { text: "Reconnected" }));
+    clearTimeout(_connHide);
+    _connHide = setTimeout(() => { el.hidden = true; }, 2600);
+  }
+
   async function api(method, path, body) {
     const opts = { method, credentials: "same-origin", headers: { "X-Lab-Request": "1" } };
     if (body !== undefined) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
     let res;
-    try { res = await fetch(path, opts); } catch { throw new ApiError(0, { error: "Can't reach the lab builder. Is the node on?" }); }
+    try { res = await fetch(path, opts); }
+    catch { setConnDown(); throw new ApiError(0, { error: "Can't reach the lab builder. Is the node on?" }); }
+    setConnUp();   // a response (any status) means the node is reachable
     let data = null;
     try { data = await res.json(); } catch { data = null; }
     if (res.status === 401 && path !== "/api/login" && path !== "/api/session") { signedOut(); }

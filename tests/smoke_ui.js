@@ -55,7 +55,9 @@ async function step(name, page, fn) {
   const p = await ctx.newPage();
   p.__errs = [];
   p.on("pageerror", (e) => p.__errs.push(e.message));
+  let apiDown = false;   // flip to simulate the node going unreachable
   await p.route("**/api/**", (r) => {
+    if (apiDown) return r.abort();   // transport failure -> api() throws -> connection monitor trips
     const u = r.request().url(); let body = {};
     if (u.includes("/api/session")) body = SESSION;
     else if (u.includes("/api/overview")) body = OV;
@@ -108,6 +110,19 @@ async function step(name, page, fn) {
     // the stub over-commits the node, so the meter must flag it red
     const over = await p.$(".cap-fill.cap-bad");
     if (!over) throw new Error("capacity meter did not flag over-commit");
+  });
+  await step("connection banner on outage + recovery", p, async () => {
+    await p.goto(`${BASE}/static/index.html#/labs`, { waitUntil: "networkidle" });
+    apiDown = true;
+    // drive api() calls via view switches so the monitor trips (debounced at 2 fails)
+    for (const v of ["#/about", "#/updates", "#/labs", "#/about"]) {
+      await p.evaluate((hash) => { location.hash = hash; }, v);
+      await p.waitForTimeout(300);
+    }
+    await p.waitForSelector(".conn-banner.down", { timeout: 6000 });
+    apiDown = false;
+    await p.evaluate(() => { location.hash = "#/updates"; });
+    await p.waitForSelector(".conn-banner.up", { timeout: 6000 });
   });
 
   await b.close();
