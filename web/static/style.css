@@ -641,7 +641,7 @@ kbd { font-family: ui-monospace, "Consolas", monospace; font-size: 0.8rem; paddi
 .danger-text { flex: 1 1 240px; min-width: 0; }
 .danger-text b { font-weight: 600; }
 .danger-text .help { margin-top: 2px; }
-.danger-confirm { min-width: 220px; flex: 1; }
+.danger-confirm { min-width: 290px; flex: 1 1 290px; }
 
 /* ---------- responsive ---------- */
 @media (max-width: 1080px) {

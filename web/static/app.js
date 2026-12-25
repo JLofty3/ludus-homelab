@@ -1554,9 +1554,10 @@
       const hs = `${lab.id}|${lab.name}|${lab.state_label}|${lab.state}|${lab.number}|${lab.last}|${lab.testing}`;
       if (hs !== headSig) {
         headSig = hs;
+        const built = when(lab.last);
         head.replaceChildren(
           h("div", {}, h("h2", {}, lab.id, lab.name ? h("span", { class: "name", text: lab.name }) : null),
-            h("p", { class: "muted small", text: `Network 10.${lab.number}.0.0/16. Last built ${when(lab.last)}.${lab.testing ? " Testing mode is on." : ""}` })),
+            h("p", { class: "muted small", text: `Network 10.${lab.number}.0.0/16.${built === "never" ? "" : ` Last built ${built}.`}${lab.testing ? " Testing mode is on." : ""}` })),
           h("span", { class: `pill pill-${lab.state.split(" ")[0]}`, text: lab.state_label }));
       }
 
@@ -1767,7 +1768,7 @@
                 h("div", { class: "stat-net muted small" }, `↓ ${bytes(v.netin)}   ↑ ${bytes(v.netout)}`))
             : h("div", { class: "stat-metrics muted small", text: on ? "Live metrics unavailable" : "Powered off" }));
       });
-      const children = [h("div", { class: "detail-head" }, h("h3", {}, icon("activity"), "Live stats"),
+      const children = [h("div", { class: "detail-head" }, h("h3", {}, icon("activity"), " Live stats"),
         h("span", { class: "muted small", text: "every 5s" }))];
       if (s.metrics_error) {
         children.push(h("div", { class: "notice warn small" },
@@ -1995,8 +1996,8 @@
       redSig = sig;
       const panels = [];
       if (!d.key_set) {
-        panels.push(h("div", { class: "notice" }, icon("warning"),
-          " Set LAB_CALDERA_KEY on the node (it's in the detection lab's CALDERA deploy log) to list and drive operations from here."));
+        panels.push(h("div", { class: "notice warn" }, h("div", { class: "notice-row" }, icon("warning"),
+          h("span", { text: "Set LAB_CALDERA_KEY on the node (it's in the detection lab's CALDERA deploy log) to list and drive operations from here." }))));
       }
       if (!d.servers || !d.servers.length) {
         panels.push(h("div", { class: "panel" }, h("p", { class: "help" }, icon("warning"),
