@@ -874,6 +874,19 @@ a.nmi-v { color: var(--accent-strong); }
 .cfm-row:last-child { border-bottom: 0; }
 .cfm-k { color: var(--ink-2); flex: none; }
 .cfm-v { text-align: right; font-weight: 600; word-break: break-word; }
+/* build-confirm node capacity meter */
+.cfm-cap { display: grid; gap: 7px; }
+.cfm-cap-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.cap-bar { height: 9px; border-radius: 999px; background: var(--sunk); border: 1px solid var(--line); overflow: hidden; }
+.cap-fill { height: 100%; width: var(--w, 0%); border-radius: 999px; transition: width 0.4s ease; }
+.cap-fill.cap-ok { background: var(--ok); }
+.cap-fill.cap-warn { background: var(--warn); }
+.cap-fill.cap-bad { background: var(--bad); }
+.cfm-cap-note { font-size: 0.85rem; }
+.cfm-cap-note.cap-ok { color: var(--ink-2); }
+.cfm-cap-note.cap-warn { color: var(--warn); }
+.cfm-cap-note.cap-bad { color: var(--bad); font-weight: 600; }
+
 .cfm-nets { display: grid; gap: 9px; }
 .cfm-net { border-left: 3px solid var(--c); padding: 5px 0 5px 12px; }
 .cfm-net-head { display: flex; align-items: baseline; gap: 10px; }

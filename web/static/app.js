@@ -976,6 +976,29 @@
       h("div", {}, h("strong", { text: `~${est.total}` }), " estimated build time",
         h("div", { class: "help", text: est.templates ? `about ${est.templates} building templates, then ${est.deploy} to deploy` : `about ${est.deploy} to deploy (templates ready)` }))) : null;
 
+    // Capacity meter: requested RAM against the node's total, so an over-commit is
+    // obvious at the final gate (not just buried in the plan warnings).
+    const cap = (() => {
+      const total = (p.memory && p.memory.total) || 0;
+      const avail = (p.memory && p.memory.available) || 0;
+      const need = p.ram || 0;
+      if (!total) return null;
+      const ratio = Math.min(need / total, 1);
+      const over = avail && need > avail;            // more than is free right now
+      const tight = !over && need > total * 0.85;    // little headroom left
+      const cls = over ? "bad" : tight ? "warn" : "ok";
+      const note = over
+        ? `Needs ~${gb(need)} but only ${Math.round(avail)} GB is free right now — the node would be oversubscribed and VMs may not all start.`
+        : tight
+          ? `Needs ~${gb(need)} of ${Math.round(total)} GB — not much headroom left on the node.`
+          : `Needs ~${gb(need)} of ${Math.round(total)} GB — comfortable.`;
+      return h("div", { class: "cfm-cap" },
+        h("div", { class: "cfm-cap-head" }, h("span", { class: "cfm-k", text: "Node capacity" }),
+          h("span", { class: "muted small", text: `${Math.round(avail)} GB free of ${Math.round(total)} GB` })),
+        h("div", { class: "cap-bar" }, h("div", { class: "cap-fill cap-" + cls, vars: { "--w": (ratio * 100) + "%" } })),
+        h("div", { class: "cfm-cap-note cap-" + cls, text: note }));
+    })();
+
     let m;
     const hold = holdButton("Hold to build", async (btn) => {
       await act(btn, async () => {
@@ -993,6 +1016,7 @@
       h("h2", {}, icon("build"), " Confirm build"),
       h("p", { class: "muted", text: "Review what will be created, then press and hold to start." }),
       grid,
+      cap,
       h("h3", { class: "cfm-sub", text: "Machines & networks" }), nets,
       estimate,
       ...(p.warnings || []).map((w) => h("div", { class: "notice warn small", text: w })),

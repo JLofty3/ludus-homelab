@@ -29,6 +29,16 @@ const ABOUT = { app: { name: "BASTION", version: "1.30.1", build: "abc1234", cha
 ABOUT.app.stale = true; ABOUT.app.disk_build = "def5678";  // exercise the version-drift banner
 const UPDATES = { git: true, version: "1.30.1", latest: "1.30.1", newer: false, repo: "JLofty3/ludus-homelab", command: "git pull", web_update: false };
 const REFRESH = { running: false, phase: "idle", started_at: 0, finished_at: 0, error: null, sources: [], total: 0, done: 0, elapsed: 0, message: "" };
+const CATALOG = { labs: [{ blueprint: "soc-lab", title: "SOC Lab", blurb: "Blue-team detection range", kind: "lab", known: true, fields: [], note: null, single: false }], addons: [], apps: [], dfir_field: null };
+const pvm = (h2, ip, os, ram, oct, tags) => ({ name: h2, hostname: h2, ip, os, ram, octet: oct, tags: tags || [] });
+// Deliberately over-committed (needs 58, only 14 free) so the capacity meter goes red.
+const PLAN = { firewall: "segmented", router_ram: 2,
+  lanes: [{ label: "Domain", vlan: 10, tools: false, vms: [pvm("dc01", "10.1.10.10", "Windows Server 2022", 6, 10, ["dc"]), pvm("ws01", "10.1.10.11", "Windows 11", 6, 11, [])] },
+    { label: "Tools", vlan: 50, tools: true, vms: [pvm("ghosts", "10.1.50.13", "Debian 12", 6, 13, ["ghosts"])] }],
+  ram: 58, memory: { total: 62.2, available: 14 }, ram_standard: 58, ram_lean: 40, ram_profile: "standard",
+  templates: [{ label: "Windows Server 2022", state: "ready" }, { label: "Debian 12", state: "ready" }],
+  estimate: { total: "45 min", templates: "", deploy: "45 min" }, domains: ["darkmatter.hq"], timezone: "Europe/London",
+  warnings: [], missing_templates: [], missing_roles: [], suggested_id: "soc-lab", existing_ids: [], default_name: "SOC Lab", addons: [], addon_na: [] };
 
 const fails = [];
 async function step(name, page, fn) {
@@ -51,6 +61,8 @@ async function step(name, page, fn) {
     else if (u.includes("/api/overview")) body = OV;
     else if (u.includes("/api/about")) body = ABOUT;
     else if (u.includes("/api/updates")) body = UPDATES;
+    else if (u.includes("/api/catalog")) body = CATALOG;
+    else if (u.match(/\/api\/plan/)) body = PLAN;
     else if (u.match(/\/api\/refresh/)) body = REFRESH;
     else if (u.match(/\/stats/)) body = { enabled: true, vms: DETAIL.vms.map((v, i) => ({ id: 100 + i, name: v.name, on: true, status: "running", metrics: false })), metrics_error: null };
     else if (u.match(/\/log/)) body = { text: "" };
@@ -84,6 +96,18 @@ async function step(name, page, fn) {
     await p.waitForSelector('button:has-text("Refresh catalogue")', { timeout: 5000 });
     await p.click('button:has-text("Refresh catalogue")');
     await p.waitForSelector(".rp-modal", { timeout: 5000 });
+    await p.keyboard.press("Escape");
+    await p.waitForSelector(".modal-backdrop", { state: "detached", timeout: 5000 });
+  });
+  await step("build flow + confirm dialog + capacity meter", p, async () => {
+    await p.goto(`${BASE}/static/index.html#/build`, { waitUntil: "networkidle" });
+    await p.waitForSelector(".plan", { timeout: 6000 });
+    const btn = await p.waitForSelector('button:has-text("Build lab"):not([disabled])', { timeout: 6000 });
+    await btn.click();
+    await p.waitForSelector(".cfm-cap", { timeout: 6000 });
+    // the stub over-commits the node, so the meter must flag it red
+    const over = await p.$(".cap-fill.cap-bad");
+    if (!over) throw new Error("capacity meter did not flag over-commit");
   });
 
   await b.close();
