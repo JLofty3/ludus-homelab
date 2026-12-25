@@ -1764,6 +1764,10 @@
         h("p", { class: "help", text: how }),
         h("p", { class: "help muted small", text: "These are the lab defaults; if you've reset an account, use that password instead." }),
         h("div", { class: "cxn-actions" },
+          v.id ? h("button", { class: "btn btn-quiet", type: "button",
+            title: "Open the VM's screen in the Proxmox console (you'll sign in to Proxmox once)",
+            onclick: () => window.open(`https://${location.hostname}:8006/?console=kvm&novnc=1&vmid=${v.id}&node=${encodeURIComponent(state.node || "")}&resize=scale`, "_blank", "noopener") },
+            icon("server"), "Console") : null,
           v.can_reset ? h("button", { class: "btn btn-quiet", type: "button", disabled: !v.on,
             title: v.on ? "" : "Power the VM on first", onclick: () => { m.close(); resetForm(v); } }, icon("key"), "Reset password") : null,
           h("button", { class: "btn btn-build", type: "button", text: "Done", onclick: () => m.close() }))));

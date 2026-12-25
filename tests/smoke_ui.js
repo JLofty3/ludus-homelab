@@ -17,7 +17,7 @@ const OV = { node: "jloftus", memory: { total: 64, available: 14 }, templates: {
 const LABS = { labs: [{ id: "lab", name: "", state: "SUCCESS", state_label: "Deployed", number: 1, vms: 6, last: "2026-12-17T22:00:00Z" }], memory: { total: 64, available: 14 } };
 const mkvm = (n, ip, fam, dc, dom) => ({ name: n, ip, on: true, router: n.includes("router"), family: fam, is_dc: !!dc,
   os: fam === "windows" ? (dc ? "Windows Server 2022" : "Windows 11") : "Debian 12", domain: dom || null,
-  default_account: fam === "windows" ? "localuser" : "debian", can_reset: !n.includes("router") });
+  default_account: fam === "windows" ? "localuser" : "debian", can_reset: !n.includes("router"), id: 100 + n.length });
 const DETAIL = { id: "lab", name: "", number: 1, state: "SUCCESS", state_label: "Deployed", testing: false, monitoring: true,
   tools: [{ label: "CALDERA", ip: "10.1.50.15", url: "http://10.1.50.15:8888", username: "admin", password: "ADMIN123" }],
   vms: [mkvm("lab-router-debian13-x64", "10.1.50.254", "debian"), mkvm("lab-dc01", "10.1.10.10", "windows", true, "darkmatter.hq"),
@@ -96,6 +96,7 @@ async function step(name, page, fn) {
     await p.click('.vm-viewtoggle label:has-text("Table")');
     await p.click('tr:has-text("lab-dc01") button:has-text("Connect")');
     await p.waitForSelector(".cxn-modal", { timeout: 5000 });
+    if (!(await p.$('.cxn-modal button:has-text("Console")'))) throw new Error("Console button missing from connect modal");
     await p.keyboard.press("Escape");
   });
   await step("about view + version-drift banner", p, async () => {
