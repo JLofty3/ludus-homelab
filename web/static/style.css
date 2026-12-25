@@ -406,6 +406,10 @@ select { appearance: none; background-image:
 
 /* ---------- labs page ---------- */
 .labs { display: grid; grid-template-columns: minmax(260px, 330px) minmax(0, 1fr); gap: var(--gutter); align-items: start; }
+/* No labs yet: drop the two-column split and center the empty-state card. */
+.labs.is-empty { grid-template-columns: minmax(0, 1fr); justify-items: center; }
+.labs.is-empty .field { width: 100%; max-width: 420px; justify-items: center; text-align: center; gap: 16px; margin-top: 10vh; }
+.labs.is-empty .lab-list { width: 100%; border: 0; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; overflow: visible; }
 .lab-list { display: grid; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); overflow: hidden; box-shadow: var(--shadow-2); }
 .lab-row { position: relative; display: grid; grid-template-columns: 1fr auto; gap: 3px 12px; padding: 14px 16px; border-bottom: 1px solid var(--line-soft); text-decoration: none; color: inherit; transition: background 0.14s; }
 .lab-row:last-child { border-bottom: 0; }

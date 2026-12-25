@@ -1156,11 +1156,15 @@
   async function viewLabs(selected) {
     const list = h("div", { class: "lab-list", "aria-label": "Labs" });
     const detail = h("section", { class: "detail", "aria-live": "off" });
-    shell("labs", h("div", { class: "labs" }, h("div", { class: "field" }, h("h1", { text: "My labs" }), list), detail));
+    const labsEl = h("div", { class: "labs" }, h("div", { class: "field" }, h("h1", { text: "My labs" }), list), detail);
+    shell("labs", labsEl);
     let listSig = null;
     const drawList = async () => {
       let data;
       try { data = await api("GET", "/api/labs"); } catch (e) { list.replaceChildren(h("p", { class: "notice bad", text: e.message })); return; }
+      // With no labs there's no detail pane to show, so center the empty state
+      // instead of leaving it stranded in the narrow left column.
+      labsEl.classList.toggle("is-empty", !data.labs.length);
       if (!data.labs.length) {
         listSig = "empty";
         list.replaceChildren(h("div", { class: "panel" }, h("p", { text: "No labs yet." }),
