@@ -456,31 +456,48 @@ def update_info():
     return info
 
 
-def _git_build():
-    """Short commit the install was built from, read straight from .git (no git
-    binary needed). None when this isn't a Git checkout."""
+def _read_git_sha():
+    """Short commit currently on disk, read straight from .git (no git binary, no
+    cache). None when this isn't a Git checkout."""
     src = os.path.dirname(HERE)
-    def load():
+    try:
+        head = open(os.path.join(src, ".git", "HEAD")).read().strip()
+    except OSError:
+        return None
+    if head.startswith("ref:"):
+        ref = head[4:].strip()
         try:
-            head = open(os.path.join(src, ".git", "HEAD")).read().strip()
+            return open(os.path.join(src, ".git", ref)).read().strip()[:9]
         except OSError:
-            return None
-        if head.startswith("ref:"):
-            ref = head[4:].strip()
-            try:
-                return open(os.path.join(src, ".git", ref)).read().strip()[:9]
-            except OSError:
-                pass
-            try:
-                for line in open(os.path.join(src, ".git", "packed-refs")):
-                    line = line.strip()
-                    if line and not line.startswith(("#", "^")) and line.endswith(ref):
-                        return line.split()[0][:9]
-            except OSError:
-                pass
-            return None
-        return head[:9] or None   # detached HEAD
-    return CACHE.get("build-sha", 3600, load)
+            pass
+        try:
+            for line in open(os.path.join(src, ".git", "packed-refs")):
+                line = line.strip()
+                if line and not line.startswith(("#", "^")) and line.endswith(ref):
+                    return line.split()[0][:9]
+        except OSError:
+            pass
+        return None
+    return head[:9] or None   # detached HEAD
+
+
+def _git_build():
+    """Short commit, cached briefly. None when this isn't a Git checkout."""
+    return CACHE.get("build-sha", 3600, _read_git_sha)
+
+
+# The commit this running process started from. Compared against the live on-disk
+# commit so the About page can warn when a `git pull` has landed newer code that a
+# service restart hasn't picked up yet (a pitfall, since the static UI reloads but
+# the Python server does not).
+_BUILD_SHA_AT_START = _read_git_sha()
+
+
+def _build_is_stale():
+    """True when newer code is on disk than this process is running (pull without a
+    restart). Safe when either SHA is unknown (not a checkout) - returns False."""
+    disk = _read_git_sha()
+    return bool(_BUILD_SHA_AT_START and disk and disk != _BUILD_SHA_AT_START)
 
 
 def about_info():
@@ -519,8 +536,9 @@ def about_info():
             node["running_vms"] = sum(1 for v in qvms if v.get("status") == "running")
         except ProxmoxError:
             pass
-    return {"app": {"name": "BASTION", "version": core.VERSION, "build": _git_build(),
-                    "channel": "git" if LAB_UPDATE_GIT else "manual"},
+    return {"app": {"name": "BASTION", "version": core.VERSION, "build": _BUILD_SHA_AT_START or _git_build(),
+                    "channel": "git" if LAB_UPDATE_GIT else "manual",
+                    "stale": _build_is_stale(), "disk_build": _read_git_sha()},
             "node": node, "counts": {"labs": len(ranges()), "templates": counts}}
 
 

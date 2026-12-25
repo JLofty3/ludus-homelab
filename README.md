@@ -468,6 +468,17 @@ then delete the `PROXMOX_TOKEN_*` lines from `/etc/ludus-lab/env` and restart
 the service. Password resets are also only ever applied to VMs that Ludus
 reports as part of one of your labs.
 
+### Tests
+
+`bash tests/run.sh` runs the whole check suite in one go: Python/JS/shell syntax,
+the 143-config Ludus invariant validator, unit tests for the fiddly logic
+(`tests/test_units.py`), a server integration smoke test that boots the real
+server with a stubbed Ludus and exercises auth, same-origin, the catalogue-refresh
+state machine and the request-body handling (`tests/smoke_server.py`), and a
+browser smoke test that loads the key views and fails on any page error
+(`tests/smoke_ui.js`, needs Playwright + Chrome — skipped cleanly if absent). No
+Ludus, Proxmox or network access is required. Run it before every commit.
+
 ## Adversary emulation (the detection lab)
 
 The **Detection lab** blueprint is for purple-teaming: it builds a small domain

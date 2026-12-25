@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Pure-logic unit tests for the lab builder: no Ludus, Proxmox or network needed.
+
+These cover the fiddly helpers that have bitten us before (VM ordering, the refresh
+state machine, input validation). Run via tests/run.sh or `python3 -m pytest`/unittest.
+"""
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+os.environ.setdefault("LAB_WEB_PLAIN_HTTP", "1")
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+sys.path.insert(0, os.path.join(ROOT, "web"))
+
+import labcore as core          # noqa: E402
+import server                   # noqa: E402
+from server import vm_order_key, check_lab_id, refresh_status, ApiError  # noqa: E402
+
+
+class FmtDuration(unittest.TestCase):
+    def test_minutes(self):
+        self.assertEqual(core.fmt_duration(1), "1 min")
+        self.assertEqual(core.fmt_duration(45), "45 min")
+        self.assertEqual(core.fmt_duration(59), "59 min")
+
+    def test_hours(self):
+        self.assertEqual(core.fmt_duration(60), "1h")
+        self.assertEqual(core.fmt_duration(120), "2h")
+        self.assertEqual(core.fmt_duration(90), "1h 30m")
+        self.assertEqual(core.fmt_duration(125), "2h 5m")
+
+    def test_floor_is_one_minute(self):
+        self.assertEqual(core.fmt_duration(0), "1 min")
+        self.assertEqual(core.fmt_duration(-10), "1 min")
+
+
+class SnapshotName(unittest.TestCase):
+    def test_valid(self):
+        for ok in ("snap1", "a", "good-name_1", "A" * 40):
+            self.assertIsNone(core.valid_snapshot_name(ok), ok)
+
+    def test_invalid(self):
+        for bad in ("1starts-with-digit", "has space", "-leading-dash", "bad!", "", "A" * 41):
+            self.assertIsNotNone(core.valid_snapshot_name(bad), bad)
+
+
+class OsFamily(unittest.TestCase):
+    def test_families(self):
+        self.assertEqual(core.os_family("win2022-server-x64"), "windows")
+        self.assertEqual(core.os_family("kali-x64"), "kali")
+        self.assertEqual(core.os_family("rocky-9-x64"), "redhat")
+        self.assertEqual(core.os_family("debian-12-x64"), "debian")
+        self.assertEqual(core.os_family("ubuntu-24.04-x64"), "debian")
+
+    def test_default_account(self):
+        self.assertEqual(core.default_os_account("win11-x64"), "localuser")
+        self.assertEqual(core.default_os_account("kali-x64"), "kali")
+        self.assertEqual(core.default_os_account("debian-12-x64"), "debian")
+        self.assertEqual(core.default_os_account("ubuntu-24.04-x64"), "localuser")
+        self.assertEqual(core.default_os_account("rocky-9-x64"), "localuser")
+
+
+class IsDc(unittest.TestCase):
+    def test_roles(self):
+        self.assertTrue(core.is_dc({"domain": {"role": "primary-dc"}}))
+        self.assertTrue(core.is_dc({"domain": {"role": "alt-dc"}}))
+        self.assertFalse(core.is_dc({"domain": {"role": "member"}}))
+        self.assertFalse(core.is_dc({"domain": None}))
+        self.assertFalse(core.is_dc({}))
+
+
+class VmOrder(unittest.TestCase):
+    def test_router_first(self):
+        self.assertEqual(vm_order_key(True, "10.1.50.254", "r"), (0, 0, 0, "r"))
+
+    def test_grouped_by_subnet(self):
+        self.assertEqual(vm_order_key(False, "10.1.10.10", "dc"), (1, 10, 10, "dc"))
+        self.assertEqual(vm_order_key(False, "10.1.99.5", "atk"), (1, 99, 5, "atk"))
+
+    def test_no_ip_sinks_to_bottom(self):
+        self.assertEqual(vm_order_key(False, "", "x"), (2, 0, 0, "x"))
+        self.assertEqual(vm_order_key(False, None, "y"), (2, 0, 0, "y"))
+
+    def test_full_sort(self):
+        vms = [
+            {"router": False, "ip": "10.1.99.5", "name": "attacker"},
+            {"router": False, "ip": "", "name": "pending"},
+            {"router": True, "ip": "10.1.50.254", "name": "router"},
+            {"router": False, "ip": "10.1.10.11", "name": "ws01"},
+            {"router": False, "ip": "10.1.10.10", "name": "dc01"},
+        ]
+        ordered = [m["name"] for m in sorted(vms, key=lambda m: vm_order_key(m["router"], m["ip"], m["name"]))]
+        self.assertEqual(ordered, ["router", "dc01", "ws01", "attacker", "pending"])
+
+
+class CheckLabId(unittest.TestCase):
+    def test_valid(self):
+        for ok in ("lab", "lab-1", "a.b_c", "A" * 64, "0"):
+            self.assertEqual(check_lab_id(ok), ok)
+
+    def test_invalid(self):
+        for bad in ("", "_leading", "has space", "bad/slash", "x" * 65, None):
+            with self.assertRaises(ApiError):
+                check_lab_id(bad)
+
+
+class BuildDrift(unittest.TestCase):
+    def setUp(self):
+        self._start = server._BUILD_SHA_AT_START
+        self._read = server._read_git_sha
+
+    def tearDown(self):
+        server._BUILD_SHA_AT_START = self._start
+        server._read_git_sha = self._read
+
+    def test_stale_when_disk_moved(self):
+        server._BUILD_SHA_AT_START = "aaaaaaaa1"
+        server._read_git_sha = lambda: "bbbbbbbb2"
+        self.assertTrue(server._build_is_stale())
+
+    def test_not_stale_when_same(self):
+        server._BUILD_SHA_AT_START = "aaaaaaaa1"
+        server._read_git_sha = lambda: "aaaaaaaa1"
+        self.assertFalse(server._build_is_stale())
+
+    def test_not_stale_when_unknown(self):
+        server._BUILD_SHA_AT_START = None
+        server._read_git_sha = lambda: "bbbbbbbb2"
+        self.assertFalse(server._build_is_stale())
+        server._BUILD_SHA_AT_START = "aaaaaaaa1"
+        server._read_git_sha = lambda: None
+        self.assertFalse(server._build_is_stale())
+
+
+class RefreshStatus(unittest.TestCase):
+    def setUp(self):
+        self._saved = dict(server._refresh_state)
+
+    def tearDown(self):
+        server._refresh_state.clear()
+        server._refresh_state.update(self._saved)
+
+    def _set(self, **kw):
+        server._refresh_state.clear()
+        server._refresh_state.update({"running": False, "phase": "idle", "started_at": 0,
+                                      "finished_at": 0, "error": None, "sources": [], "total": 0, "done": 0})
+        server._refresh_state.update(kw)
+
+    def test_idle(self):
+        self._set()
+        s = refresh_status()
+        self.assertFalse(s["running"])
+        self.assertEqual(s["message"], "")
+
+    def test_syncing_counts(self):
+        self._set(running=True, phase="syncing", total=3, done=1, started_at=1)
+        self.assertEqual(refresh_status()["message"], "Syncing sources (1/3)\u2026")
+
+    def test_phases(self):
+        self._set(running=True, phase="listing", started_at=1)
+        self.assertIn("sources", refresh_status()["message"].lower())
+        self._set(running=True, phase="caching", started_at=1)
+        self.assertIn("catalogue", refresh_status()["message"].lower())
+
+    def test_done_and_error(self):
+        self._set(running=False, finished_at=10, started_at=1)
+        self.assertEqual(refresh_status()["message"], "Catalogue up to date.")
+        self._set(running=False, finished_at=10, started_at=1, error="boom")
+        self.assertEqual(refresh_status()["message"], "boom")
+
+    def test_elapsed_is_computed(self):
+        self._set(running=True, phase="syncing", total=1, done=0, started_at=1)
+        self.assertGreaterEqual(refresh_status()["elapsed"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

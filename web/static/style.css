@@ -400,6 +400,9 @@ select { appearance: none; background-image:
 .notice.warn { border-color: color-mix(in oklab, var(--warn) 55%, var(--line)); background: color-mix(in oklab, var(--warn) 12%, transparent); }
 .notice.bad { border-color: color-mix(in oklab, var(--bad) 55%, var(--line)); background: color-mix(in oklab, var(--bad) 10%, transparent); }
 .notice.ok { border-color: color-mix(in oklab, var(--accent) 45%, var(--line)); background: var(--accent-wash); }
+.notice-row { display: flex; align-items: flex-start; gap: 9px; }
+.notice-row .ico { flex: none; margin-top: 1px; color: var(--warn); }
+.notice-row code { background: var(--sunk); border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; }
 
 /* ---------- labs page ---------- */
 .labs { display: grid; grid-template-columns: minmax(260px, 330px) minmax(0, 1fr); gap: var(--gutter); align-items: start; }

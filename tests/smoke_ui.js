@@ -1,0 +1,92 @@
+#!/usr/bin/env node
+/*
+ * Frontend smoke test: loads the SPA with a fully stubbed /api and walks the key
+ * views, failing if any throws a page error. Catches the class of bug that only
+ * shows in a browser (undefined reads, bad DOM, the nested-SVG sizing quirk).
+ *
+ * Needs the static files served at BASE_URL (tests/run.sh starts one) and
+ * Playwright with Chrome. Exits non-zero on any page error or missing view.
+ */
+const PW = process.env.PLAYWRIGHT_PATH || "/opt/npm-tools/node_modules/playwright";
+const BASE = process.env.BASE_URL || "http://localhost:8799";
+const { chromium } = require(PW);
+
+const SESSION = { user: "JL", node: "jloftus", version: "1.30.1", admin: true, first_run: false };
+const OV = { node: "jloftus", memory: { total: 64, available: 14 }, templates: { ready: 7 },
+  storage: { total: 930, available: 620 }, cpu: { cores: 16 }, monitoring: true, labs: 1 };
+const LABS = { labs: [{ id: "lab", name: "", state: "SUCCESS", state_label: "Deployed", number: 1, vms: 6, last: "2026-12-17T22:00:00Z" }], memory: { total: 64, available: 14 } };
+const mkvm = (n, ip, fam, dc, dom) => ({ name: n, ip, on: true, router: n.includes("router"), family: fam, is_dc: !!dc,
+  os: fam === "windows" ? (dc ? "Windows Server 2022" : "Windows 11") : "Debian 12", domain: dom || null,
+  default_account: fam === "windows" ? "localuser" : "debian", can_reset: !n.includes("router") });
+const DETAIL = { id: "lab", name: "", number: 1, state: "SUCCESS", state_label: "Deployed", testing: false, monitoring: true,
+  tools: [{ label: "CALDERA", ip: "10.1.50.15", url: "http://10.1.50.15:8888", username: "admin", password: "ADMIN123" }],
+  vms: [mkvm("lab-router-debian13-x64", "10.1.50.254", "debian"), mkvm("lab-dc01", "10.1.10.10", "windows", true, "darkmatter.hq"),
+    mkvm("lab-ws01", "10.1.10.11", "windows", false, "darkmatter.hq"), mkvm("lab-ghosts", "10.1.50.13", "debian")] };
+const ABOUT = { app: { name: "BASTION", version: "1.30.1", build: "abc1234", channel: "git" },
+  node: { name: "jloftus", pve_version: "9.3.1", kernel: "Linux 7.0", cpu_model: "Intel Core Ultra 9 285", cpu_cores: 24,
+    cpu_sockets: 1, cpu_mhz: 5400, ram_total: 62.2, ram_available: 12.4, storage_pool: "local", storage_total: 929.5,
+    storage_available: 590.7, uptime: "8d 21h", running_vms: 9 }, counts: { labs: 1, templates: { ready: 7 } } };
+ABOUT.app.stale = true; ABOUT.app.disk_build = "def5678";  // exercise the version-drift banner
+const UPDATES = { git: true, version: "1.30.1", latest: "1.30.1", newer: false, repo: "JLofty3/ludus-homelab", command: "git pull", web_update: false };
+const REFRESH = { running: false, phase: "idle", started_at: 0, finished_at: 0, error: null, sources: [], total: 0, done: 0, elapsed: 0, message: "" };
+
+const fails = [];
+async function step(name, page, fn) {
+  const before = page.__errs.length;
+  try { await fn(); } catch (e) { fails.push(`${name}: threw ${e.message}`); return; }
+  const neu = page.__errs.slice(before);
+  if (neu.length) fails.push(`${name}: page error(s): ${neu.join(" | ")}`);
+  else console.log(`  ok  ${name}`);
+}
+
+(async () => {
+  const b = await chromium.launch({ channel: "chrome", args: ["--no-sandbox"] });
+  const ctx = await b.newContext({ viewport: { width: 1200, height: 1000 }, colorScheme: "dark" });
+  const p = await ctx.newPage();
+  p.__errs = [];
+  p.on("pageerror", (e) => p.__errs.push(e.message));
+  await p.route("**/api/**", (r) => {
+    const u = r.request().url(); let body = {};
+    if (u.includes("/api/session")) body = SESSION;
+    else if (u.includes("/api/overview")) body = OV;
+    else if (u.includes("/api/about")) body = ABOUT;
+    else if (u.includes("/api/updates")) body = UPDATES;
+    else if (u.match(/\/api\/refresh/)) body = REFRESH;
+    else if (u.match(/\/stats/)) body = { enabled: true, vms: DETAIL.vms.map((v, i) => ({ id: 100 + i, name: v.name, on: true, status: "running", metrics: false })), metrics_error: null };
+    else if (u.match(/\/log/)) body = { text: "" };
+    else if (u.match(/\/api\/labs\/[^/]+$/)) body = DETAIL;
+    else if (u.includes("/api/labs")) body = LABS;
+    return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+  });
+
+  await step("labs list + detail (table)", p, async () => {
+    await p.goto(`${BASE}/static/index.html#/labs/lab`, { waitUntil: "networkidle" });
+    await p.waitForSelector(".vm-panel", { timeout: 5000 });
+  });
+  await step("toggle to network map", p, async () => {
+    await p.click('.vm-viewtoggle label:has-text("Map")');
+    await p.waitForTimeout(1500);
+    await p.waitForSelector(".netmap", { timeout: 5000 });
+  });
+  await step("open connect modal", p, async () => {
+    await p.click('.vm-viewtoggle label:has-text("Table")');
+    await p.click('tr:has-text("lab-dc01") button:has-text("Connect")');
+    await p.waitForSelector(".cxn-modal", { timeout: 5000 });
+    await p.keyboard.press("Escape");
+  });
+  await step("about view + version-drift banner", p, async () => {
+    await p.goto(`${BASE}/static/index.html#/about`, { waitUntil: "networkidle" });
+    await p.waitForSelector(".about-sub", { timeout: 5000 });
+    await p.waitForSelector(".notice.warn", { timeout: 5000 });  // stale banner
+  });
+  await step("updates view + refresh progress modal", p, async () => {
+    await p.goto(`${BASE}/static/index.html#/updates`, { waitUntil: "networkidle" });
+    await p.waitForSelector('button:has-text("Refresh catalogue")', { timeout: 5000 });
+    await p.click('button:has-text("Refresh catalogue")');
+    await p.waitForSelector(".rp-modal", { timeout: 5000 });
+  });
+
+  await b.close();
+  if (fails.length) { console.log("\nFAIL:\n  " + fails.join("\n  ")); process.exit(1); }
+  console.log("\nPASS");
+})().catch((e) => { console.error("harness error:", e.message); process.exit(1); });

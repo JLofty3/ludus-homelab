@@ -2332,11 +2332,12 @@
   // ---------------------------------------------------------------- about
   async function viewAbout() {
     const hero = h("div", { class: "panel about-hero reveal" }, loadingBar("Loading…"));
+    const staleBox = h("div", {});
     const specs = h("div", { class: "spec-grid" });
     const counts = h("div", { class: "spec-grid counts-grid" });
     shell("about", h("div", { class: "detail about" },
       h("h1", {}, icon("info"), " About"),
-      hero,
+      hero, staleBox,
       h("section", {}, h("h3", { class: "about-sub", text: "At a glance" }), counts),
       h("section", {}, h("h3", { class: "about-sub", text: "Node specifications" }), specs),
       h("p", { class: "help", text: "Node figures are read live from Proxmox, so they follow a hardware upgrade on their own — add RAM or storage and the totals here (and the bars in the top bar) update by themselves." })));
@@ -2345,6 +2346,16 @@
     try { a = await api("GET", "/api/about"); }
     catch (e) { hero.replaceChildren(h("div", { class: "notice bad", text: e.message })); return; }
     const app = a.app || {}, node = a.node || {}, c = a.counts || {}, t = c.templates || {};
+
+    if (app.stale) {
+      staleBox.replaceChildren(h("div", { class: "notice warn" },
+        h("div", { class: "notice-row" }, icon("refresh"),
+          h("span", {}, "A newer version is on disk" + (app.disk_build ? " (build " + app.disk_build + ")" : "") +
+            ", but this running server is still build " + (app.build || "?") + ". Restart the service to apply it: ",
+            h("code", { text: "systemctl restart ludus-lab-web" }), "."))));
+    } else {
+      staleBox.replaceChildren();
+    }
 
     hero.replaceChildren(
       h("div", { class: "about-mark" }, h("img", { src: "/static/bastion-mark.svg", alt: "", width: "76", height: "84" })),
