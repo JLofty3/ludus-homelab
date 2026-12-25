@@ -2552,7 +2552,8 @@
       } else {
         rows.push(
           h("p", { text: "On the node, run this — it pulls the latest and re-applies everything. It's safe to run any time and never touches running labs:" }),
-          cmdLine(u.command));
+          cmdLine(u.command),
+          h("p", { class: "help", text: "Want a one-click \u201CUpdate now\u201D button here instead? It isn't switched on yet. Run the command above once — it re-runs setup, which enables it — and this page will show the button from then on." }));
       }
       if (u.repo) rows.push(h("p", { class: "help", text: `Updates come from ${u.repo}.` }));
     } else {
