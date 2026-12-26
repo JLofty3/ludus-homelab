@@ -155,30 +155,31 @@ reach the tools.
 | **Wazuh** | Ubuntu 22.04 VM, 8 GB: Wazuh 4.12 all-in-one with SOCFortress rules | Windows, Debian, Ubuntu, Rocky | `https://10.x.50.11`, `admin` / `Wazuh-Admin-1` |
 | **Velociraptor** | Debian VM, 4 GB; the community **Artifact Exchange** is imported on deploy | Windows, Debian, Ubuntu (no Rocky client exists) | `https://10.x.50.12:8889`, `admin` / `password` |
 | **Sysmon logging** | nothing extra | Windows | Rich Windows logging, fed into whichever SIEM you add (see below) |
-| **Realistic endpoint software** | nothing extra | Windows (never the DC) | Common user apps via Chocolatey — Chrome, Firefox, 7-Zip, Notepad++, VLC, PuTTY, Adobe Reader; package list editable in the role |
 | **Lab dashboard (on endpoints)** | nothing extra | Windows (DC included) | A "Lab Dashboard" desktop shortcut + local landing page listing this range's tool URLs (CALDERA, Velociraptor, Arkime, Wazuh, GHOSTS …) and logins, so a fresh lab is navigable from inside a VM. Addresses are resolved on-box from the VM's own subnet |
 | **DFIR workstation** | Windows VM, 6 GB, your choice of version | - | RDP `10.x.50.20`, `localuser` / `password`; tools in `C:\Tools` |
 | **GHOSTS user activity** | Ubuntu 24.04 VM, 6 GB: GHOSTS server + Grafana | Windows endpoints (never the DC) | GHOSTS UI `http://10.x.50.13:8080`; Grafana `http://10.x.50.13:3000`, `admin` / `admin` |
 
 (Realistic AD users, department OUs/groups and the planted weaknesses are **not**
-add-ons — they're created automatically on every lab that has a domain. So is a
-**branded range wallpaper**: a per-range, domain-branded enterprise/cyber desktop,
-forced on every Windows box so each range looks distinct, locked by policy and
-re-asserted at logon so it overrides Ludus's default BGInfo wallpaper. Colours and
-strapline are editable in `homelab_wallpaper`. See *About domain users* above.)
+add-ons — they're created automatically on every lab that has a domain. Two more
+things are always-on rather than selectable. A **branded range wallpaper**: a
+per-range, domain-branded enterprise/cyber desktop, forced on every Windows box so
+each range looks distinct, locked by policy and re-asserted at logon so it overrides
+Ludus's default BGInfo wallpaper; colours and strapline are editable in
+`homelab_wallpaper`. And **realistic endpoint software**: common end-user apps
+(Chrome, Firefox, 7-Zip, Notepad++, VLC, PuTTY, Adobe Reader) installed via
+Chocolatey on every Windows workstation, so machines look like real user
+workstations — realistic process telemetry to hunt and real apps for GHOSTS to
+drive. It's never put on the DC, since Chocolatey can leave a pending reboot and a
+DC promotion is the one place that bites; the package list, including pinning an
+older/vulnerable version with `{name: firefox, version: "115.0"}`, is editable in
+`homelab_choco_software`'s defaults. See *About domain users* above.)
 
-The last two are **realism** add-ons rather than tooling. **GHOSTS** drives
-simulated user behaviour (browsing, documents, email, command-line activity)
-on each Windows workstation from a Linux controller, so a SIEM has lifelike
-noise to hunt in; it is heavy (~12 GB of Docker images and a bundled LLM), so
-budget the RAM. **Realistic endpoint software** installs common end-user apps on
-every Windows endpoint (except the DC) with Chocolatey, so machines look like real
-user workstations — realistic process telemetry for detection, and real apps for
-GHOSTS to drive. It needs a Windows endpoint, and the package list (including
-pinning an older/vulnerable version with `{name: firefox, version: "115.0"}`) is
-editable in `homelab_choco_software`'s defaults. GHOSTS is only offered
-on labs that have a Windows endpoint. The builder greys out any add-on when the
-lab can't take it and says why.
+**GHOSTS** is the remaining **realism** add-on. It drives simulated user behaviour
+(browsing, documents, email, command-line activity) on each Windows workstation
+from a Linux controller, so a SIEM has lifelike noise to hunt in; it is heavy
+(~12 GB of Docker images and a bundled LLM), so budget the RAM. GHOSTS is only
+offered on labs that have a Windows endpoint. The builder greys out any add-on when
+the lab can't take it and says why.
 
 **Velociraptor community artifacts.** Wherever a Velociraptor server is built —
 the Velociraptor add-on above, or the SOC lab — the deploy also imports the

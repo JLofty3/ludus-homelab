@@ -239,6 +239,22 @@ class DomainPopulation(unittest.TestCase):
         core.populate_domains(cfg)
         self.assertNotIn("homelab_ad_users", json.dumps(cfg))
 
+    def test_always_on_things_are_not_add_ons(self):
+        # wallpaper and endpoint software are applied automatically now, never ticked
+        for gone in ("wallpaper", "software"):
+            self.assertNotIn(gone, core.ADDON_KEYS)
+        cfg = {"ludus": [
+            {"vm_name": "r-dc01", "hostname": "DC01", "template": "win2022-server-x64", "vlan": 10,
+             "ip_last_octet": 10, "domain": {"fqdn": "t.lab", "role": "primary-dc"}, "roles": []},
+            {"vm_name": "r-ws01", "hostname": "WS01", "template": "win11-x64", "vlan": 10, "ip_last_octet": 11, "roles": []}]}
+        core.brand_windows(cfg)
+        core.install_endpoint_software(cfg)
+        by = {v["vm_name"]: [str(r).split(".")[-1] for r in core.role_names(v)] for v in cfg["ludus"]}
+        self.assertIn("homelab_wallpaper", by["r-dc01"])            # wallpaper everywhere, DC included
+        self.assertIn("homelab_wallpaper", by["r-ws01"])
+        self.assertNotIn("homelab_choco_software", by["r-dc01"])    # software never on the DC
+        self.assertIn("homelab_choco_software", by["r-ws01"])
+
     def test_old_controls_are_gone(self):
         # the manual AD controls were removed in favour of automatic population
         self.assertNotIn("ad_users", core.ADDON_KEYS)

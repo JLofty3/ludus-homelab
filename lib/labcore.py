@@ -20,7 +20,7 @@ import labscenario
 
 import yaml
 
-VERSION = "1.46.2"
+VERSION = "1.47.0"
 LUDUS = os.environ.get("LUDUS_BIN", "ludus")
 KEY_FILES = [p for p in (os.environ.get("LAB_KEY_FILE"), "/root/.config/ludus-lab/env", "/etc/ludus-lab/env") if p]
 DEFAULT_ROUTER_TEMPLATE = "debian-13-x64-server-template"
@@ -1476,11 +1476,6 @@ ADDONS = [
      "detail": "Rich process, network and registry logging on every Windows endpoint, fed into "
                "whichever SIEM you add: Elastic collects it through its own agent, Wazuh reads the "
                "Sysmon channel. On its own, with no SIEM, the events just stay in the Windows log."},
-    {"key": "software", "title": "Realistic endpoint software", "ram": 0, "requires_windows": True,
-     "detail": "Installs common end-user apps (Chrome, Firefox, 7-Zip, Notepad++, VLC, PuTTY, Adobe "
-               "Reader) on every Windows endpoint except the DC, with Chocolatey, so machines look "
-               "like real user workstations - realistic process telemetry for detection and real apps "
-               "for GHOSTS to drive. No server VM. The package list is editable in the role."},
     {"key": "dashboard", "title": "Lab dashboard (on endpoints)", "ram": 0, "requires_windows": True,
      "detail": "Drops a 'Lab Dashboard' desktop shortcut and a local landing page on every Windows endpoint, "
                "listing this range's tool URLs (CALDERA, Velociraptor, Arkime, Wazuh, GHOSTS ...) and their "
@@ -1679,13 +1674,6 @@ def apply_addons(cfg, keys, dfir_template=None):
             if "elastic" not in keys:
                 add_role(vm, "homelab.homelab_sysmon")
 
-    if "software" in keys:
-        # Common end-user apps on the Windows endpoints (not DCs) via Chocolatey,
-        # so machines look like real user workstations rather than bare installs.
-        for vm in endpoints:
-            if os_family(vm.get("template")) == "windows" and not is_dc(vm):
-                add_role(vm, "homelab.homelab_choco_software")
-
     if "ghosts" in keys and windows_endpoints(cfg):
         server = tool_server("ghosts", "ubuntu-24.04-x64-server-template", vlan, 13, 6, 4,
                              "homelab.ludus_ghosts_server", {})
@@ -1821,6 +1809,19 @@ def brand_windows(cfg):
         add_role(vm, "homelab.homelab_wallpaper", role_vars={"homelab_wallpaper_domain": dom})
 
 
+def install_endpoint_software(cfg):
+    """Common end-user apps (Chrome, Firefox, 7-Zip, Notepad++, VLC, PuTTY, Adobe
+    Reader) on every Windows workstation, always, via Chocolatey - so machines look
+    like real user workstations, giving realistic process telemetry to hunt and real
+    apps for GHOSTS to drive. It used to be an opt-in add-on; there's no reason to
+    build a lab without it. Never on the domain controller: Chocolatey can leave a
+    pending reboot, which is the last thing a DC promotion needs. The package list is
+    editable in homelab_choco_software's defaults."""
+    for vm in windows_endpoints(cfg):
+        if not is_dc(vm):
+            add_role(vm, "homelab.homelab_choco_software")
+
+
 def populate_domains(cfg, difficulty=None):
     """Every domain gets a realistic population automatically - Ludus itself only
     creates a Domain Admin, which is an unrealistic, empty domain with nothing to
@@ -1862,6 +1863,7 @@ def build_lab_config(blueprint_id, base_cfg, options, addons=(), dfir_template=N
     titles, notes, tools_vlan = apply_addons(cfg, addons, dfir_template)
     populate_domains(cfg, difficulty)   # realistic AD on every DC, automatically
     brand_windows(cfg)                  # branded wallpaper on every Windows box, automatically
+    install_endpoint_software(cfg)      # realistic end-user apps on every workstation, automatically
     standard, lean = ram_profiles(cfg)
     if ram_profile == "lean" and lean is not None:
         apply_ram_profile(cfg, "lean")
