@@ -565,12 +565,15 @@ class ServerCheck(ServerCase):
         self.wait_for(lambda: self.alerts, "the alert")
 
     def test_a_failed_build_retries_itself_then_gives_up(self):
-        with mock.patch.object(server, "BUILD_RETRY_DELAY", 0):
+        with mock.patch.multiple(server, BUILD_RETRY_DELAY=0, DC_REBOOT_SETTLE=0):
             # first failure -> schedules a retry (a redeploy), no "failed" alert yet
             server.LABS.update(lambda d: d.update({LAB: {"state": "DEPLOYING"}}))
             self.range["rangeState"] = "ERROR"
             server.watch_once()
             self.wait_for(lambda: any(r[:2] == ["range", "deploy"] for r in self.ran), "the auto-redeploy")
+            self.assertTrue(any(r[:2] == ["power", "off"] for r in self.ran), "DC not rebooted before retry")
+            self.assertLess(self.ran.index(next(r for r in self.ran if r[:2] == ["power", "off"])),
+                            self.ran.index(next(r for r in self.ran if r[:2] == ["range", "deploy"])))
             self.assertEqual(self.entry()["build_retries"], 1)
             self.assertEqual([a for a in self.alerts if "failed" in a[1]], [])
             # keep failing: after the cap it gives up and tells you

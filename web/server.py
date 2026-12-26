@@ -1996,7 +1996,32 @@ _GONE = {}
 
 CLEAN_SNAPSHOT = "clean-build"
 MAX_BUILD_RETRIES = 2       # AD deploys often just need the DC to reboot and the roles re-run
-BUILD_RETRY_DELAY = 150     # give the DC a couple of minutes to finish rebooting first
+BUILD_RETRY_DELAY = 150     # give the deploy's dust a moment to settle before retrying
+DC_REBOOT_SETTLE = 90       # after powering the DC back on, time to finish the pending role change
+
+
+def _reboot_dcs(lab_id):
+    """Power-cycle the domain controller(s) before retrying a failed build. This is the
+    cure for the usual culprit, 'DCPromo exited with 15: role change in progress / needs
+    restart': the promotion got stuck half-done and Windows needs a real reboot to clear
+    it, which a plain redeploy never triggers. Best-effort."""
+    try:
+        cfg = _lab_config(lab_id)
+    except ApiError:
+        return
+    names = [str(v.get("vm_name", "")).replace("{{ range_id }}", lab_id) for v in core.primary_dcs(cfg)]
+    rebooted = False
+    for name in [n for n in names if n]:
+        try:
+            core.run(["power", "off", "-n", name, "-r", lab_id], 300)
+            time.sleep(min(5, DC_REBOOT_SETTLE))   # let power-off register (0 in tests)
+            core.run(["power", "on", "-n", name, "-r", lab_id], 300)
+            rebooted = True
+        except core.LudusError as exc:
+            print(f"retry reboot of {name}: {exc}", flush=True)
+    if rebooted:
+        record_activity("BASTION", "redeploy", lab_id, True, "Rebooted the domain controller to clear a stuck promotion.")
+        time.sleep(DC_REBOOT_SETTLE)   # let it finish the pending role change on boot
 
 
 def _maybe_retry_build(lab_id):
@@ -2022,6 +2047,7 @@ def _maybe_retry_build(lab_id):
             cur = None
         if not cur or (cur.get("rangeState") or "") != "ERROR":
             return
+        _reboot_dcs(lab_id)   # clear a DC stuck mid-promotion, the usual cause
         try:
             core.run(["range", "deploy", "-r", lab_id], 120)
             record_activity("BASTION", "redeploy", lab_id, True, f"Build failed; retrying automatically (attempt {tries + 2}).")
