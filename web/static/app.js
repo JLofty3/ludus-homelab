@@ -479,6 +479,7 @@
     build: { blueprint: null, options: {}, addons: [], dfir_template: null, ram_profile: "standard", mission_difficulty: null,
              range_id: "", name: "", idTouched: false, nameTouched: false },
     plan: null, planError: null, planSeq: 0, prevVms: new Set(),
+    updateReady: false, updateLatest: null,
     timers: [],
   };
   const CABLES = ["var(--cable-1)", "var(--cable-2)", "var(--cable-3)", "var(--cable-4)", "var(--cable-5)"];
@@ -536,6 +537,15 @@
       } else { diskMeter.replaceChildren(); }
       fillStat(vmStat, "server", (o.running_vms != null) ? `${o.running_vms} VM${o.running_vms === 1 ? "" : "s"} running` : "");
       fillStat(upStat, "clock", fmtUptime(o.uptime));
+      const up = o.update || {};
+      state.updateReady = !!up.available; state.updateLatest = up.latest || null;
+      const nav = document.getElementById("nav-updates");
+      if (nav) {
+        let b = nav.querySelector(".update-badge");
+        if (state.updateReady && !b) {
+          nav.append(h("span", { class: "update-badge", title: "Update available" + (up.latest ? ` (v${up.latest})` : "") }, "Update"));
+        } else if (!state.updateReady && b) { b.remove(); }
+      }
     } catch { /* the meters are a nicety */ }
     try {
       const hp = await api("GET", "/api/health");
@@ -544,6 +554,17 @@
       healthDot.className = "topbar-health " + (hp.status === "critical" ? "bad" : hp.status === "warn" ? "warn" : "ok");
       healthDot.title = bad ? `Node health: ${hp.status} — click for details` : "Node health: OK";
     } catch { /* health is best-effort */ }
+  }
+
+  // The Updates link, badged "Update" when a newer version is out (set from the
+  // 30s overview poll, so you see it without opening the page).
+  function updatesLink(link) {
+    const a = link("#/updates", "Updates", "updates", "download");
+    a.id = "nav-updates";
+    if (state.updateReady) {
+      a.append(h("span", { class: "update-badge", title: "Update available" + (state.updateLatest ? ` (v${state.updateLatest})` : "") }, "Update"));
+    }
+    return a;
   }
 
   let lastSection = null;   // which tab is mounted, so the view transition plays
@@ -561,7 +582,7 @@
         link("#/templates", "Templates", "templates", "stack"), link("#/connect", "Connect", "connect", "connect"),
         state.admin ? link("#/red", "Red", "red", "spark") : null,
         state.admin ? link("#/people", "People", "people", "people") : null,
-        link("#/updates", "Updates", "updates", "download"),
+        updatesLink(link),
         link("#/about", "About", "about", "info")),
       h("div", { class: "host-meters" }, cpuMeter, memMeter, diskMeter, vmStat, upStat, healthDot),
       accentPicker(),

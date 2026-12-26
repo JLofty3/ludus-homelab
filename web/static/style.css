@@ -1150,3 +1150,8 @@ a.nmi-v { color: var(--accent-strong); }
 .diff-medium { color: var(--accent-strong); }
 .diff-hard { color: var(--warn); }
 .diff-expert { color: var(--bad); }
+
+/* ---------- "update available" badge on the Updates nav link ---------- */
+.update-badge { margin-left: 6px; font-family: var(--display); font-weight: 700; font-size: 0.64rem;
+  letter-spacing: 0.06em; text-transform: uppercase; padding: 2px 7px; border-radius: 999px;
+  background: var(--accent); color: var(--accent-ink); box-shadow: 0 0 12px -3px var(--glow); line-height: 1.4; }

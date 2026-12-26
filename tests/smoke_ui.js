@@ -13,7 +13,7 @@ const { chromium } = require(PW);
 
 const SESSION = { user: "JL", node: "jloftus", version: "1.30.1", admin: true, first_run: false };
 const OV = { node: "jloftus", memory: { total: 64, available: 14 }, templates: { ready: 7 },
-  storage: { total: 930, available: 620 }, cpu: { cores: 16 }, monitoring: true, labs: 1 };
+  storage: { total: 930, available: 620 }, cpu: { cores: 16 }, monitoring: true, labs: 1, update: { available: true, latest: "9.9.9" } };
 const LABS = { labs: [{ id: "lab", name: "", state: "SUCCESS", state_label: "Deployed", number: 1, vms: 6, last: "2026-12-17T22:00:00Z" }], memory: { total: 64, available: 14 } };
 const mkvm = (n, ip, fam, dc, dom) => ({ name: n, ip, on: true, router: n.includes("router"), family: fam, is_dc: !!dc,
   os: fam === "windows" ? (dc ? "Windows Server 2022" : "Windows 11") : "Debian 12", domain: dom || null,
@@ -159,6 +159,10 @@ async function step(name, page, fn) {
     await p.click('.alerts label:has-text("ntfy app")');
     if ((await p.inputValue("#al-topic")) !== "bastion-abc123") throw new Error("no topic suggested");
     await p.click('.alerts label:has-text("Discord")'); await p.waitForSelector("#al-hook", { timeout: 3000 });
+  });
+  await step("update-available badge in the nav", p, async () => {
+    await p.goto(`${BASE}/static/index.html#/labs/lab`, { waitUntil: "networkidle" });
+    await p.waitForSelector("#nav-updates .update-badge", { timeout: 5000 });
   });
   await step("about view + version-drift banner", p, async () => {
     await p.goto(`${BASE}/static/index.html#/about`, { waitUntil: "networkidle" });

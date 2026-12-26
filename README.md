@@ -492,6 +492,8 @@ still run at deploy time, since they depend on values only known then.)
   OS/tool logos and the range map. Seven presets (ice, crimson, ember, viridian,
   aqua, violet, magenta) plus a custom colour. Only status colours stay fixed
   (green = up, amber = building, red = failed). Remembered per browser.
+- When a newer version has been published, an **Update** badge appears on the **Updates**
+  tab (checked in the background, about every 15 minutes), so you know without looking.
 - The **Updates** page has a **Refresh catalogue** button (pulls the latest
   template and blueprint definitions, with live per-source progress), a
   **System health** panel (NIC errors, memory, disk and load - the topbar shows

@@ -2528,10 +2528,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 running = sum(1 for v in qvms if v.get("status") == "running")
             except ProxmoxError:
                 running = None
+        # Folded into this 30s poll so the top bar can flag a new version without a
+        # request of its own; the GitHub lookup underneath is cached for 15 minutes.
+        up = {"available": False, "latest": None}
+        if LAB_UPDATE_GIT and LAB_UPDATE_REPO:
+            latest = CACHE.get("update-latest", 900, _latest_remote_version)
+            if latest:
+                up = {"available": _parse_version(latest) > _parse_version(core.VERSION), "latest": latest}
         self._json(200, {"node": pve_node(), "version": core.VERSION,
                          "memory": {"total": total, "available": avail}, "templates": counts,
                          "storage": storage, "cpu": cpu, "uptime": uptime, "running_vms": running,
-                         "monitoring": pve_enabled(), "labs": len(ranges())})
+                         "monitoring": pve_enabled(), "labs": len(ranges()), "update": up})
 
     def api_lab_check(self, user, id):
         self._json(200, {"started": start_check(id)})
