@@ -178,17 +178,51 @@ async function step(name, page, fn) {
     await p.waitForSelector(".conn-banner.up", { timeout: 6000 });
   });
 
-  await step("accent picker recolours + persists", p, async () => {
-    await p.goto(`${BASE}/static/index.html#/labs`, { waitUntil: "networkidle" });
+  await step("accent picker recolours everything + resets", p, async () => {
+    await p.goto(`${BASE}/static/index.html#/labs/lab`, { waitUntil: "networkidle" });
     await p.waitForSelector(".accent-btn", { timeout: 5000 });
-    const before = await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim());
-    await p.click(".accent-btn");
-    await p.waitForSelector(".accent-pop:not([hidden])", { timeout: 3000 });
-    await p.click('.swatch[data-key="crimson"]');
-    await p.waitForFunction(() => localStorage.getItem("lab-accent") === "crimson", null, { timeout: 3000 });
-    const after = await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim());
-    if (after === before) throw new Error("accent did not change after picking a swatch");
-    await p.evaluate(() => { try { localStorage.removeItem("lab-accent"); } catch {} });   // don't leave it recoloured
+    // Any CSS variable still holding a visibly blue colour is something the accent missed.
+    const read = () => p.evaluate(() => {
+      const cs = getComputedStyle(document.documentElement), blue = [];
+      const names = new Set();
+      for (const sheet of document.styleSheets) for (const r of sheet.cssRules)
+        for (const d of [r, ...(r.cssRules || [])]) if (d.style) for (const n of d.style) if (n.startsWith("--")) names.add(n);
+      for (const n of names) for (const m of cs.getPropertyValue(n).matchAll(/#([0-9a-f]{6})\b|rgba?\((\d+)[\s,]+(\d+)[\s,]+(\d+)/gi)) {
+        const [r, g, b] = m[1] ? [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)) : [+m[2], +m[3], +m[4]];
+        if (b > r + 8 && b >= g) blue.push(n);
+      }
+      return { blue: [...new Set(blue)], vars: names.size, accent: cs.getPropertyValue("--accent").trim(), bg: cs.getPropertyValue("--bg").trim(),
+        logo: document.querySelector(".brand-logo").getAttribute("src").slice(0, 5) };
+    });
+    const pick = async (key) => { await p.click(".accent-btn"); await p.click(`.swatch[data-key="${key}"]`); };
+    const before = await read();
+    if (!before.blue.includes("--bg")) throw new Error("blue detector is broken: it should flag the default look");
+    await pick("crimson");
+    await p.waitForFunction(() => document.querySelector(".brand-logo").getAttribute("src").startsWith("data:"), null, { timeout: 3000 });
+    const red = await read();
+    const left = red.blue.filter((n) => n !== "--cable-attack");   // pink next to a red accent, on purpose
+    if (left.length) throw new Error("still blue under crimson: " + left.join(", "));
+    await p.reload({ waitUntil: "networkidle" });
+    if ((await read()).accent !== red.accent) throw new Error("accent did not survive a reload");
+    await pick("ice");
+    const after = await read();
+    if (JSON.stringify(after) !== JSON.stringify(before)) throw new Error("picking Ice did not restore the original look");
+  });
+  await step("phone width: nothing wider than the screen", p, async () => {
+    for (const width of [360, 402]) {
+      await p.setViewportSize({ width, height: 860 });
+      for (const v of ["labs/lab", "build", "updates", "about"]) {
+        await p.goto(`${BASE}/static/index.html#/${v}`, { waitUntil: "networkidle" });
+        await p.waitForTimeout(300);
+        const w = await p.evaluate(() => document.documentElement.scrollWidth);
+        if (w > width) throw new Error(`#/${v} is ${w}px wide on a ${width}px phone`);
+      }
+      await p.click(".accent-btn");
+      const box = await p.locator(".accent-pop").boundingBox();
+      if (box.x < 0 || box.x + box.width > width) throw new Error(`colour picker runs off a ${width}px screen`);
+      await p.keyboard.press("Escape");
+    }
+    await p.setViewportSize({ width: 1280, height: 900 });
   });
 
   await b.close();

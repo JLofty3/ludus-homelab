@@ -44,6 +44,10 @@
   --cable-tools: #c47a12;
   --cable-attack: #d13f63;
 
+  --term-bg: #04070d;      /* log + command boxes: dark in both themes */
+  --term-ink: #b8e6ff;
+  --scrim: rgba(3, 8, 16, 0.6);
+
   --display: "Barlow Semi Condensed", "Barlow", "Arial Narrow", sans-serif;
   --text: "Barlow", "Segoe UI", system-ui, sans-serif;
   --mono: ui-monospace, "Cascadia Mono", "SF Mono", "Consolas", monospace;
@@ -265,7 +269,7 @@ select { appearance: none; background-image:
 
 /* ---------- surfaces ---------- */
 .panel {
-  position: relative; display: grid; gap: 14px; padding: 18px 20px;
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 18px 20px;
   border: 1px solid var(--line); border-radius: var(--r-md);
   background: var(--surface); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
   box-shadow: var(--shadow-2), 0 1px 0 var(--glass-edge) inset;
@@ -421,7 +425,7 @@ select { appearance: none; background-image:
 .pill-SUCCESS { color: var(--ok); } .pill-DEPLOYING, .pill-DESTROYING { color: var(--warn); }
 .pill-ERROR, .pill-ABORTED { color: var(--bad); } .pill-NEVER { color: var(--ink-3); }
 
-.detail { display: grid; gap: 22px; }
+.detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }   /* minmax(0): wide tables scroll inside, never widen the page */
 .detail-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: center; }
 .detail-head h2 { letter-spacing: 0.02em; }
 .detail-head h2 .name { font-family: var(--mono); font-weight: 400; color: var(--accent); font-size: 1rem; margin-left: 10px; }
@@ -466,7 +470,7 @@ details[open] > summary::before { transform: rotate(90deg); }
 @keyframes tbar-sheen { to { transform: translateX(300%); } }
 @keyframes tbar-indet { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
 
-.log { margin: 0; padding: 14px; max-height: 420px; overflow: auto; background: #04070d; border: 1px solid var(--line); border-radius: var(--r-sm); font: 0.78rem/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; color: #b8e6ff; }
+.log { margin: 0; padding: 14px; max-height: 420px; overflow: auto; background: var(--term-bg); border: 1px solid var(--line); border-radius: var(--r-sm); font: 0.78rem/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; color: var(--term-ink); }
 .inline-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
 .inline-form .field { min-width: 200px; flex: 1; }
 
@@ -555,6 +559,10 @@ kbd { font-family: ui-monospace, "Consolas", monospace; font-size: 0.8rem; paddi
 .logo-chip { display: inline-grid; place-items: center; width: 2em; height: 2em; border-radius: var(--r-sm); background: var(--sunk); border: 1px solid var(--line); flex: none; }
 .logo-chip .logo { width: 1.25em; height: 1.25em; }
 .nav a .ico { margin-right: 7px; }
+/* With a non-default accent, single-colour logos follow it too (shape still tells
+   them apart). In default Ice they keep their official brand colours. */
+:root[data-accent] .logo:not(.glyph) path { fill: currentColor; }
+:root[data-accent] .logo { color: var(--accent) !important; }
 .k-windows { --c: var(--cable-1); } .k-linux { --c: var(--cable-2); }
 .k-kali { --c: var(--cable-attack); } .k-tool { --c: var(--cable-tools); }
 .k-router { --c: var(--ink-2); } .k-dc { --c: var(--cable-3); }
@@ -636,8 +644,8 @@ kbd { font-family: ui-monospace, "Consolas", monospace; font-size: 0.8rem; paddi
 .estimate strong { font-family: var(--display); font-size: 1.08rem; }
 
 /* ---------- command lines + updates ---------- */
-.cmd { display: flex; align-items: center; gap: 8px; background: #04070d; border: 1px solid var(--line); border-radius: var(--r-sm); padding: 8px 10px 8px 14px; overflow: auto; }
-.cmd code { flex: 1; white-space: nowrap; font-family: var(--mono); font-size: 0.88rem; color: #b8e6ff; }
+.cmd { display: flex; align-items: center; gap: 8px; background: var(--term-bg); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 8px 10px 8px 14px; overflow: auto; }
+.cmd code { flex: 1; white-space: nowrap; font-family: var(--mono); font-size: 0.88rem; color: var(--term-ink); }
 .cmd::before { content: "›"; color: var(--accent); font-weight: 700; }
 .steps-list { margin: 8px 0 0; padding-left: 22px; display: grid; gap: 11px; }
 .steps-list code { background: var(--sunk); border-radius: 4px; padding: 1px 6px; font-family: var(--mono); font-size: 0.86rem; color: var(--accent-strong); }
@@ -669,12 +677,9 @@ kbd { font-family: ui-monospace, "Consolas", monospace; font-size: 0.8rem; paddi
 }
 @media (max-width: 640px) {
   :root { --gutter: 16px; }
-  /* A solid, full-bleed app bar on phones. The translucent desktop glass let the
-     bright aurora corners bleed through, which read as a floating rounded card
-     rather than a header that spans the screen. Opaque + no blur fixes that, and
-     the background paints up into the status-bar safe area so there's no gap. */
-  .topbar { padding: calc(9px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 9px max(16px, env(safe-area-inset-left));
-    gap: 9px 12px; width: 100%; border-radius: 0; margin: 0;
+  /* A solid app bar on phones; its background runs up behind the status bar. */
+  .topbar { column-gap: 10px; padding: calc(9px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 9px max(16px, env(safe-area-inset-left));
+    row-gap: 9px;
     background: var(--surface-solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
   .brand-name { font-size: 1.22rem; }
   .brand-node { display: none; }
@@ -686,6 +691,10 @@ kbd { font-family: ui-monospace, "Consolas", monospace; font-size: 0.8rem; paddi
   .theme-toggle { order: 2; }
   .who { order: 2; }
   .who-name { display: none; }
+  /* brand, colour, theme and sign-out share one row down to a 360px phone */
+  .brand { gap: 8px; }
+  .theme-toggle button, .accent-btn { width: 32px; }
+  .who .btn { padding-left: 4px; padding-right: 4px; }
   main { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right));
     padding-bottom: calc(var(--gutter) + env(safe-area-inset-bottom)); }
   .map { grid-template-columns: minmax(0, 1fr); }
@@ -694,6 +703,7 @@ kbd { font-family: ui-monospace, "Consolas", monospace; font-size: 0.8rem; paddi
   .toolbar .btn { flex: 1 1 auto; }
   .toolbar .btn-danger { margin-left: 0; }
 }
+@media (max-width: 389px) { .brand-name { display: none; } .accent-pop { right: auto; left: 0; } }
 .table-wrap { overflow-x: auto; margin: 0 -2px; }
 .table-wrap table { min-width: 420px; }
 
@@ -933,7 +943,7 @@ a.nmi-v { color: var(--accent-strong); }
 
 /* ---------- modal + build confirmation ---------- */
 .modal-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 20px;
-  background: rgba(3, 8, 16, 0.6); -webkit-backdrop-filter: blur(6px) saturate(1.1); backdrop-filter: blur(6px) saturate(1.1);
+  background: var(--scrim); -webkit-backdrop-filter: blur(6px) saturate(1.1); backdrop-filter: blur(6px) saturate(1.1);
   animation: modal-fade 0.2s ease; }
 @keyframes modal-fade { from { opacity: 0; } to { opacity: 1; } }
 .modal-dialog { width: min(540px, 100%); max-height: 90vh; overflow: auto; outline: none;

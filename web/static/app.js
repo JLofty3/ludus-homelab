@@ -201,7 +201,7 @@
     return icon("grid");
   }
   function brandMark(cls) {   // the BASTION shield mark, as an <img> so its gradients survive
-    return h("img", { class: "brand-logo" + (cls ? " " + cls : ""), src: "/static/bastion-mark.svg",
+    return h("img", { class: "brand-logo" + (cls ? " " + cls : ""), src: window.LabTheme ? LabTheme.markUrl() : "/static/bastion-mark.svg",
       alt: "", width: "34", height: "37" });
   }
 
@@ -255,7 +255,6 @@
   // (window.LabTheme); this is just the UI.
   function accentPicker() {
     if (!window.LabTheme) return null;
-    const theme = LabTheme.currentTheme();
     const palettes = LabTheme.PALETTES;
     const wrap = h("div", { class: "accent-wrap" });
     const btn = h("button", { class: "accent-btn", type: "button", "aria-haspopup": "true",
@@ -268,22 +267,24 @@
     const custom = h("label", { class: "accent-custom" }, h("span", { text: "Custom" }), colorInput);
 
     const markActive = () => {
-      const cur = LabTheme.accentPref();
-      for (const s of grid.children) s.setAttribute("aria-pressed", String(s.dataset.key === cur));
+      const cur = LabTheme.accentPref(), theme = LabTheme.currentTheme();
+      for (const s of grid.children) {
+        s.setAttribute("aria-pressed", String(s.dataset.key === cur));
+        s.style.background = palettes[s.dataset.key][theme][0];
+      }
       custom.classList.toggle("active", typeof cur === "string" && cur.indexOf("custom:") === 0);
     };
 
     for (const key of Object.keys(palettes)) {
       const sw = h("button", { class: "swatch", type: "button", "data-key": key,
         title: palettes[key].name, "aria-label": palettes[key].name });
-      sw.style.background = palettes[key][theme][0];
       sw.addEventListener("click", () => { LabTheme.setAccent(key); markActive(); close(); });
       grid.appendChild(sw);
     }
 
     const pref = LabTheme.accentPref();
     colorInput.value = pref.indexOf("custom:") === 0 ? pref.slice(7)
-      : (palettes[pref] ? palettes[pref][theme][0] : palettes[LabTheme.DEFAULT][theme][0]);
+      : palettes[pref][LabTheme.currentTheme()][0];
     colorInput.addEventListener("input", () => { LabTheme.setAccent("custom:" + colorInput.value); markActive(); });
 
     pop.append(grid, custom);
@@ -2655,7 +2656,7 @@
     }
 
     hero.replaceChildren(
-      h("div", { class: "about-mark" }, h("img", { src: "/static/bastion-mark.svg", alt: "", width: "76", height: "84" })),
+      h("div", { class: "about-mark" }, h("img", { src: window.LabTheme ? LabTheme.markUrl() : "/static/bastion-mark.svg", alt: "", width: "76", height: "84" })),
       h("div", { class: "about-id" },
         h("div", { class: "about-word", text: app.name || "BASTION" }),
         h("div", { class: "about-tag", text: "Cyber-range mission control for your Proxmox node" }),
