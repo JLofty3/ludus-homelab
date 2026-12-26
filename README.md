@@ -384,6 +384,54 @@ Everything the GUI and `lab` do is an ordinary `ludus` command underneath, so yo
 can always drop to the CLI (`ludus --help`). The configs they generate are kept in
 `/var/lib/ludus-lab/configs/<lab-id>.yml`.
 
+### Lab check
+
+When a build finishes, BASTION waits a minute, then tests the lab and puts the result
+at the top of its page: every machine is up and in the domain, the domain has its people
+and planted weaknesses, each agent is running, each tool answers, and data is really
+arriving in Elastic, Wazuh and CALDERA. Anything broken comes with what to do about it.
+If something fails it looks twice more, a few minutes apart, because big tools start
+slowly. **Check again** reruns it any time. A test that couldn't be done says so; it's
+never counted as a pass or a failure. Looking inside machines needs
+[live monitoring](#live-monitoring-and-password-reset).
+
+### Missions
+
+The **Missions** page has up to 12 objectives for any lab with a domain or CALDERA:
+attack the planted weaknesses (Kerberoasting, AS-REP roasting, a bad permission), find
+the evidence each one leaves, then run a CALDERA operation and name a technique it used.
+Two of them are checked against the lab itself rather than by typing an answer. Hints cost
+20% each, wrong answers are free, and everyone who signs in gets their own score. Scores
+belong to the lab and go when it's deleted. SOC Lab on its own has no domain, so no missions.
+
+### Automatic power-off
+
+On a lab's page, under **Automatic power-off**: at a set time every day, after some hours
+with nobody using it, or both. You get 15 minutes' warning and a **Keep it on** button, and
+it never interrupts a build. "In use" means someone active on Remote Desktop or SSH, or a
+machine using over 30% CPU; when it can't tell, it leaves the lab on. It can't see
+somebody typing in a Proxmox Console window. GHOSTS keeps machines busy, so those labs may
+never count as idle: use a set time for them. Idle detection needs live monitoring.
+
+### Presets
+
+**Save as a preset** (under the Build button, or on a built lab's page) keeps a whole setup.
+Presets sit at the top of Build a lab; one click fills everything in and opens the summary.
+They're shared by everyone who signs in, and never keep passwords.
+
+### Phone alerts
+
+Under **Connect**, for the admin account: a message when a build finishes or fails, a lab is about
+to power off by itself, or the server is in trouble. It's off until you pick where they go:
+
+- **ntfy**: a free app, no account. By default it uses ntfy.sh, a public service run by
+  someone else, and anyone who knows your topic can read your messages, so keep the random
+  topic private or point it at your own ntfy server.
+- **Discord**: a channel webhook.
+
+Messages carry the lab's name, what happened and a link back to the GUI. This is the only
+feature that sends anything about your labs outside your network.
+
 ## Adding your own labs
 
 Copy one of the folders in `source/blueprints/`, change `blueprint.yml` (give it
@@ -450,7 +498,8 @@ still run at deploy time, since they depend on values only known then.)
 - Run the checks with `bash tests/run.sh` (see [Tests](#tests)).
 - The icons and the sign-in artwork are original line drawings generated in the
   page itself (no third-party logos, no stock photos, no external image or font
-  requests), so the GUI loads fully offline and nothing phones home.
+  requests), so the GUI loads fully offline. Nothing about your labs leaves your
+  network unless you turn on [phone alerts](#phone-alerts).
 
 ### Trusting the site on your devices
 
@@ -516,7 +565,9 @@ state machine and the request-body handling (`tests/smoke_server.py`), and a
 browser smoke test that loads the key views and fails on any page error
 (`tests/smoke_ui.js`, needs Playwright + Chrome — skipped cleanly if absent). No
 Ludus, Proxmox or network access is required. `tests/test_ps_roles.py` runs the
-active-directory script against a small fake AD (needs `pwsh`, skipped if absent).
+active-directory script, and the lab check that inspects it, against a small fake AD
+(needs `pwsh`, skipped if absent). `tests/test_labops.py` covers the lab check, missions,
+automatic power-off, presets and alerts.
 Run it before every commit.
 
 ## Adversary emulation (the detection lab)

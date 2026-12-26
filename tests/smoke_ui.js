@@ -22,6 +22,19 @@ const DETAIL = { id: "lab", name: "", number: 1, state: "SUCCESS", state_label: 
   tools: [{ label: "CALDERA", ip: "10.1.50.15", url: "http://10.1.50.15:8888", username: "admin", password: "ADMIN123" }],
   vms: [mkvm("lab-router-debian13-x64", "10.1.50.254", "debian"), mkvm("lab-dc01", "10.1.10.10", "windows", true, "darkmatter.hq"),
     mkvm("lab-ws01", "10.1.10.11", "windows", false, "darkmatter.hq"), mkvm("lab-ghosts", "10.1.50.13", "debian")] };
+Object.assign(DETAIL, { can_save: true, missions: { done: 1, total: 2, score: 50, max: 150 },
+  power: { off_at: "23:30", idle_hours: 0, can_idle: true, timezone: "Europe/London", clock: "23:20", next: { when: "23:30", why: "daily power-off", soon: true }, in_use: "", skipping: false },
+  check: { running: null, error: "", report: { ts: Date.now() / 1000 - 90, took: 9, passed: 1, failed: 1, unknown: 1, total: 3, status: "fail", results: [
+    { group: "Domain", label: "People and departments", status: "fail", detail: "0 of 25 people in 0 of 5 departments", fix: "Press Rebuild." },
+    { group: "Machines", label: "Inside ws01", status: "unknown", detail: "Couldn't check 2 agents.", fix: "" },
+    { group: "Machines", label: "dc01", status: "ok", detail: "Up and answering", fix: "" }] } } });
+const mission = (id, title, extra) => Object.assign({ id, track: "Attack the domain", title, points: 100, brief: "Find it.", kind: "answer", placeholder: "Username", hints: [], hints_left: 1,
+  worth: 100, hint_cost: 20, can_reveal: false, solved: false, revealed: false, earned: 0, answer: null, learn: null }, extra);
+const MISSIONS = { lab: "lab", broken: [], score: 50, max: 150, done: 1, total: 2, board: [{ user: "JL", score: 50, done: 1 }, { user: "sam", score: 20, done: 1 }],
+  missions: [mission("crowd", "Count the crowd", { solved: true, earned: 50, answer: "5", learn: "T1087.002" }), mission("odd-one", "The odd one out")] };
+const SOLVED = { ...MISSIONS, score: 150, done: 2, correct: true, note: "", missions: [MISSIONS.missions[0], mission("odd-one", "The odd one out", { solved: true, earned: 100, answer: "svc-sql" })] };
+const PRESETS = { presets: [{ id: "ab12", name: "Friday lab", blueprint: "soc-lab", options: {}, addons: [], dfir_template: "", ram_profile: "standard", ask: [], by: "JL", ts: 0 }] };
+const ALERTS = { kind: "", server: "https://ntfy.sh", topic: "", webhook_set: false, events: { builds: true, power: true, health: true }, last: null, suggest: "bastion-abc123" };
 const ABOUT = { app: { name: "BASTION", version: "1.30.1", build: "abc1234", channel: "git" },
   node: { name: "jloftus", pve_version: "9.3.1", kernel: "Linux 7.0", cpu_model: "Intel Core Ultra 9 285", cpu_cores: 24,
     cpu_sockets: 1, cpu_mhz: 5400, ram_total: 62.2, ram_available: 12.4, storage_pool: "local", storage_total: 929.5,
@@ -76,6 +89,11 @@ async function step(name, page, fn) {
     else if (u.includes("/api/activity")) body = ACTIVITY;
     else if (u.includes("/api/health")) body = HEALTH;
     else if (u.match(/\/api\/refresh/)) body = REFRESH;
+    else if (u.includes("/api/missions")) body = { labs: [{ id: "lab", name: "", ready: true, done: 1, total: 2, score: 50, max: 150 }] };
+    else if (u.match(/\/missions$/)) body = r.request().method() === "POST" ? SOLVED : MISSIONS;
+    else if (u.match(/\/(power|check)$/)) body = { message: "Saved." };
+    else if (u.includes("/api/presets")) body = r.request().method() === "POST" ? { message: "Saved." } : PRESETS;
+    else if (u.includes("/api/alerts")) body = r.request().method() === "POST" ? { message: "Saved." } : ALERTS;
     else if (u.match(/\/stats/)) body = { enabled: true, vms: DETAIL.vms.map((v, i) => ({ id: 100 + i, name: v.name, on: true, status: "running", metrics: false })), metrics_error: null };
     else if (u.match(/\/log/)) body = { text: "" };
     else if (u.match(/\/api\/jobs\//)) body = { status: "done", message: "Range lab removed." };
@@ -111,6 +129,35 @@ async function step(name, page, fn) {
     await p.waitForSelector(".rp-modal", { timeout: 5000 });             // the deletion loading screen
     await p.waitForSelector(".rp-fill.rp-ok", { timeout: 8000 });        // job completes -> success state
     await p.waitForSelector(".modal-backdrop", { state: "detached", timeout: 5000 });   // auto-closes
+  });
+  await step("lab check, power-off warning and preset button", p, async () => {
+    await p.goto(`${BASE}/static/index.html#/labs/lab`, { waitUntil: "networkidle" });
+    await p.waitForSelector(".check-head.bad", { timeout: 5000 });
+    if ((await p.locator(".check-item.fail").count()) !== 1) throw new Error("the failed check isn't shown");
+    await p.click(".check-more summary");
+    await p.waitForSelector(".check-item.ok >> visible=true", { timeout: 3000 });
+    await p.waitForSelector('.off-soon button:has-text("Keep it on")', { timeout: 3000 });
+    await p.click('button:has-text("Save as preset")');
+    await p.fill("#preset-name", "Mine"); await p.click('.modal-dialog button:has-text("Save preset")');
+    await p.waitForSelector(".modal-backdrop", { state: "detached", timeout: 3000 });
+  });
+  await step("missions: answer one", p, async () => {
+    await p.goto(`${BASE}/static/index.html#/missions`, { waitUntil: "networkidle" });
+    await p.fill("#m-odd-one", "svc-sql"); await p.click(".mission-answer button");
+    await p.waitForSelector(".mission.just-solved", { timeout: 5000 });
+    if ((await p.locator(".mission-board li").count()) !== 2) throw new Error("scoreboard missing");
+  });
+  await step("preset opens the build summary", p, async () => {
+    await p.goto(`${BASE}/static/index.html#/build`, { waitUntil: "networkidle" });
+    await p.click(".preset-main");
+    await p.waitForSelector(".build-confirm .cfm-grid", { timeout: 5000 });
+    await p.keyboard.press("Escape");
+  });
+  await step("phone alerts panel", p, async () => {
+    await p.goto(`${BASE}/static/index.html#/connect`, { waitUntil: "networkidle" });
+    await p.click('.alerts label:has-text("ntfy app")');
+    if ((await p.inputValue("#al-topic")) !== "bastion-abc123") throw new Error("no topic suggested");
+    await p.click('.alerts label:has-text("Discord")'); await p.waitForSelector("#al-hook", { timeout: 3000 });
   });
   await step("about view + version-drift banner", p, async () => {
     await p.goto(`${BASE}/static/index.html#/about`, { waitUntil: "networkidle" });

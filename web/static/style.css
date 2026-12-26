@@ -231,7 +231,7 @@ main { max-width: 1440px; margin: 0 auto; padding: var(--gutter); position: rela
 .field > label, .field-label { font-weight: 600; font-size: 0.95rem; }
 .field .help { color: var(--ink-2); font-size: 0.86rem; line-height: 1.4; }
 .field .error { color: var(--bad); font-size: 0.86rem; }
-input[type="text"], input[type="password"], input[type="number"], input[type="email"], select, textarea {
+input[type="text"], input[type="password"], input[type="number"], input[type="email"], input[type="time"], input[type="url"], select, textarea {
   width: 100%; min-height: 40px; padding: 8px 12px;
   background: var(--sunk); color: var(--ink);
   border: 1px solid var(--line); border-radius: var(--r-sm);
@@ -1049,3 +1049,92 @@ a.nmi-v { color: var(--accent-strong); }
 @keyframes nm-appear { from { opacity: 0; } to { opacity: 1; } }
 .nm-node.nm-new { animation: nm-appear 0.5s ease-out; }
 @media (prefers-reduced-motion: reduce) { .nm-node.nm-new { animation: none; } }
+
+/* ---------- lab check ---------- */
+.check-head, .mission-line { display: flex; align-items: center; gap: 14px; }
+.check-head > .ico, .mission-line > .ico { flex: none; width: 24px; height: 24px; color: var(--accent); }
+.check-head.ok > .ico { color: var(--ok); }
+.check-head.bad > .ico { color: var(--bad); }
+.check-head.warn > .ico { color: var(--warn); }
+.check-title { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.check-title p { margin: 0; }
+.check-head .btn, .mission-line .btn { flex: none; }
+.check-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.check-item { display: flex; align-items: flex-start; gap: 11px; padding: 10px 0; border-top: 1px solid var(--line-soft); }
+.check-item > div { min-width: 0; overflow-wrap: anywhere; }
+.check-item .ico { flex: none; width: 17px; height: 17px; margin-top: 3px; color: var(--ink-3); }
+.check-item.ok .ico { color: var(--ok); }
+.check-item.fail .ico { color: var(--bad); }
+.check-fix { margin-top: 3px; }
+.check-more > summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
+.check-more h4 { margin: 14px 0 6px; font-family: var(--display); font-size: 0.95rem; color: var(--ink-2); }
+.check-more .check-item { padding: 7px 0; }
+
+/* ---------- automatic power-off ---------- */
+.power-panel > summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; cursor: pointer; }
+.power-panel[open] > * + * { margin-top: 14px; }
+.off-soon { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; }
+.off-soon > .ico { flex: none; color: var(--warn); }
+.off-soon > span { flex: 1 1 220px; }
+
+/* ---------- presets ---------- */
+.presets { gap: 12px; }
+.preset-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.preset { display: flex; align-items: center; gap: 4px; padding-right: 8px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.preset:hover { border-color: color-mix(in oklab, var(--accent) 45%, var(--line)); }
+.preset-main { flex: 1; min-width: 0; display: grid; gap: 3px; padding: 12px 4px 12px 14px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: var(--r-md); }
+.preset-main:disabled { cursor: not-allowed; opacity: 0.55; }
+.preset-name { display: flex; align-items: center; gap: 8px; font-family: var(--display); font-weight: 700; font-size: 1.05rem; min-width: 0; }
+.preset-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preset-name .ico { flex: none; color: var(--accent); }
+.btn-wide-quiet { width: 100%; }
+
+/* ---------- missions ---------- */
+.missions, .mission-track { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
+.mission-track { gap: 14px; margin-top: 8px; }
+.mission-labs { display: flex; flex-wrap: wrap; gap: 8px; }
+.mission-labs .is-on { border-color: var(--accent); background: var(--accent-wash); }
+.mission-labs .btn .muted { margin-left: 6px; }
+.mission-score { grid-template-columns: minmax(0, 1fr) auto; gap: 14px 40px; align-items: start; }
+.mission-score > div { display: grid; gap: 9px; }
+.mission-score p { margin: 0; }
+.mission-total b { font-family: var(--display); font-size: 2.1rem; line-height: 1; font-variant-numeric: tabular-nums; }
+.mission-score .mb-fill { background: var(--accent); }
+.mission-board { margin: 0; padding-left: 20px; display: grid; gap: 4px; min-width: 190px; color: var(--ink-2); }
+.mission-board li b { float: right; margin-left: 18px; font-variant-numeric: tabular-nums; }
+.mission-board .me { color: var(--ink); font-weight: 600; }
+.mission-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 14px; }
+.mission { align-content: start; }
+.mission > .toolbar { margin-left: -11px; }
+.mission > header { display: flex; align-items: center; gap: 9px; }
+.mission > header h3 { flex: 1; min-width: 0; }
+.mission > header .ico { flex: none; color: var(--ok); }
+.mission > p { margin: 0; }
+.mission-points { flex: none; font-family: var(--display); font-weight: 700; color: var(--accent-strong); font-variant-numeric: tabular-nums; }
+.mission.solved { background: var(--sunk); box-shadow: none; }
+.mission.solved > p:not(.mission-learn) { color: var(--ink-2); }
+.mission.just-solved { border-color: var(--ok); }
+.mission-hints { margin: 0; padding-left: 18px; display: grid; gap: 7px; font-size: 0.93rem; color: var(--ink-2); overflow-wrap: anywhere; }
+.mission-answer { display: flex; gap: 9px; }
+.mission-answer input { flex: 1; min-width: 0; }
+.mission-learn { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
+.mission-learn code { font-family: var(--mono); font-size: 0.95rem; color: var(--ok); }
+.empty-state { justify-items: center; text-align: center; padding: 44px 24px; max-width: 520px; width: 100%; margin: 6vh auto 0; }
+.empty-state > .ico { width: 34px; height: 34px; color: var(--accent); }
+
+/* ---------- phone alerts ---------- */
+.alerts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.alerts > p { margin: 0; }
+.alerts .error, .mission .error { color: var(--bad); font-size: 0.93rem; }
+.alert-events { display: grid; gap: 10px; }
+
+@media (max-width: 640px) {
+  .check-head, .mission-line { flex-wrap: wrap; }
+  .check-head .check-title, .mission-line .check-title { flex: 1 1 calc(100% - 40px); }
+  .check-head .btn, .mission-line .btn { flex: 1 1 100%; }
+  .mission-score { grid-template-columns: minmax(0, 1fr); }
+  .mission > .toolbar { margin-left: 0; }
+}
+
+/* Slots on a lab's page that are empty most of the time shouldn't leave a gap. */
+.detail > div:empty { display: none; }

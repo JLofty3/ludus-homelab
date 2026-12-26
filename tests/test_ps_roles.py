@@ -10,12 +10,16 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 import yaml
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+import labops as ops  # noqa: E402
+
 ROLES = os.path.join(ROOT, "source/ansible/roles")
 AD = os.path.join(ROLES, "homelab_ad_users/tasks/main.yml")
 ENV = {**os.environ, "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT": "1", "ANSIBLE_NOCOLOR": "1", "ANSIBLE_LOCALHOST_WARNING": "False",
@@ -44,15 +48,18 @@ def scripts():
     return out
 
 
-def populate(runs=1, not_ready=0, count=25, vulns=True, depts=DEPTS):
+def populate(runs=1, not_ready=0, count=25, vulns=True, depts=DEPTS, then=()):
     script = yaml.safe_load(read(AD))[0]["ansible.windows.win_powershell"]["script"]
     with tempfile.TemporaryDirectory() as d:
         with open(d + "/s.ps1", "w") as fh:
             fh.write(script)
         with open(d + "/p.json", "w") as fh:
             json.dump({"Count": count, "Password": "Password123!", "GroupsJson": json.dumps(depts), "Vulns": vulns}, fh)
+        for i, text in enumerate(then):
+            with open(f"{d}/then{i}.ps1", "w") as fh:
+                fh.write(text)
         r = subprocess.run(["pwsh", "-NoLogo", "-NoProfile", "-File", os.path.join(ROOT, "tests/fake_ad.ps1"),
-                            d + "/s.ps1", d + "/p.json", str(runs), str(not_ready)], capture_output=True, text=True, env=ENV, timeout=120)
+                            d + "/s.ps1", d + "/p.json", str(runs), str(not_ready), ";".join(f"{d}/then{i}.ps1" for i in range(len(then)))], capture_output=True, text=True, env=ENV, timeout=120)
     if not r.stdout.strip():
         raise AssertionError("fake AD produced nothing: " + r.stderr[-800:])
     return json.loads(r.stdout.strip().splitlines()[-1])
@@ -106,6 +113,40 @@ class PopulateDomain(unittest.TestCase):
         self.assertEqual(populate(count=676)["result"]["present"], 676)       # every name pair, no clashes
         self.assertEqual(populate(depts=[])["result"]["present"], 25)
         self.assertEqual(populate(depts=["Ops"])["ous"], ["Ops"])
+
+
+@unittest.skipUnless(shutil.which("pwsh"), "pwsh not installed")
+class CheckLooksInside(unittest.TestCase):
+    """The lab check's own scripts, run against the domain the real script made."""
+
+    def test_domain_probe_agrees_with_the_population_script(self):
+        seen = ops.last_json(populate(then=[ops.domain_probe()])["then"][0])
+        self.assertEqual(seen, {"people": 25, "departments": 5, "spn": True, "nopreauth": True, "control": True})
+        seen = ops.last_json(populate(vulns=False, then=[ops.domain_probe()])["then"][0])
+        self.assertEqual(seen, {"people": 25, "departments": 5, "spn": False, "nopreauth": False, "control": False})
+
+    def test_mission_answers_are_true(self):
+        o = populate(then=[ops.owned_probe(), f"Set-ADUser {ops.AD_SERVICE} -Description OWNED", ops.owned_probe()])
+        cfg = {"ludus": [{"vm_name": "x-dc01", "hostname": "DC01", "template": "win2022-server-x64-template", "vlan": 10, "ip_last_octet": 10,
+                          "domain": {"fqdn": "range.lab", "role": "primary-dc"}, "roles": ["homelab.homelab_ad_users"]}]}
+        m = {x["id"]: x for x in ops.missions_for(cfg)}
+        by = {u["SamAccountName"]: u for u in o["users"]}
+        self.assertTrue(ops.answer_ok(m["crowd"], len(o["groups"]["Finance"])))
+        self.assertEqual([u for u, x in by.items() if any(x["SPN"])], m["odd-one"]["answers"])
+        self.assertEqual([by[ops.AD_SERVICE]["Password"]], m["crack"]["answers"])
+        self.assertEqual([u for u, x in by.items() if x["NoPreAuth"]], m["no-preauth"]["answers"])
+        self.assertEqual(["S-" + a for a in m["permissions"]["answers"]], [r["Who"] for r in o["acl"][by[ops.AD_SERVICE]["DistinguishedName"]]])
+        self.assertNotIn("OWNED", o["then"][0])
+        self.assertEqual(o["then"][2], "OWNED")
+
+    def test_windows_probe(self):
+        o = populate(then=[ops.windows_probe(["Elastic Agent", "Sysmon*", "WazuhSvc", "Velociraptor"])])
+        self.assertEqual(ops.last_json(o["then"][0]), {"domain": "range.lab", "trust": True, "services": {
+            "Elastic Agent": "Running", "Sysmon*": "Running", "WazuhSvc": "Stopped", "Velociraptor": "missing"}})
+
+    def test_encoded_command_survives(self):
+        r = subprocess.run(["pwsh", *ops.powershell("Write-Output \"it's a \\ 'test' & \u00e9\"")[1:]], capture_output=True, text=True, env=ENV)
+        self.assertEqual(r.stdout.strip(), "it's a \\ 'test' & \u00e9")
 
 
 @unittest.skipUnless(shutil.which("ansible-playbook"), "ansible not installed")

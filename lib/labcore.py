@@ -18,7 +18,7 @@ import tempfile
 
 import yaml
 
-VERSION = "1.42.1"
+VERSION = "1.43.0"
 LUDUS = os.environ.get("LUDUS_BIN", "ludus")
 KEY_FILES = [p for p in (os.environ.get("LAB_KEY_FILE"), "/root/.config/ludus-lab/env", "/etc/ludus-lab/env") if p]
 DEFAULT_ROUTER_TEMPLATE = "debian-13-x64-server-template"
@@ -902,7 +902,7 @@ def _detlab_parts(cfg):
     workstations = [v for v in machines if hostname_matches(v, "WS")]
     # The CALDERA box has no trailing digit, so match it by role (or its hostname).
     caldera = next((v for v in machines
-                    if any("homelab_caldera" in str(r) for r in role_names(v))
+                    if any(str(r).split(".")[-1] == "homelab_caldera" for r in role_names(v))
                     or str(v.get("hostname", "")).lower() == "caldera"), None)
     return machines, dc, workstations, caldera
 
@@ -1758,7 +1758,9 @@ def tool_defs(cfg):
     assigns at deploy. The Lab Dashboard role fills the IP in on-box from its subnet."""
     found = []
     for vm in vms(cfg):
-        roles = " ".join(str(r) for r in role_names(vm))
+        # Whole names: "homelab_caldera" is also the start of "homelab_caldera_agent",
+        # and a machine with the agent on it isn't a CALDERA server.
+        roles = {str(r).split(".")[-1] for r in role_names(vm)}
         for marker, label, url, login in TOOL_ACCESS:
             if marker in roles:
                 user, password = login(vm.get("role_vars") or {})
@@ -1926,7 +1928,7 @@ def build_time_estimate(cfg, states):
             vm_min += 6    # add the repo + install Jellyfin
         elif "homelab_samba" in names:
             vm_min += 3    # install and configure Samba
-        elif "homelab_caldera" in names:
+        elif re.search(r"homelab_caldera\b", names):   # not homelab_caldera_agent
             vm_min += 18   # clone CALDERA, build the venv and the web UI
         if "homelab_atomic" in names:
             vm_min += 5    # install the framework + atomics on the endpoint

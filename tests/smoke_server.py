@@ -10,6 +10,7 @@ import http.client
 import json
 import os
 import sys
+import tempfile
 import threading
 import time
 
@@ -49,6 +50,9 @@ core.check_connection = lambda: None
 import server  # noqa: E402
 
 # keep the audit log in a writable temp file (the real path isn't writable in CI)
+_HOME = tempfile.mkdtemp()
+for _name in ("LABS", "PRESETS", "ALERTS"):
+    setattr(server, _name, server.ops.Store(os.path.join(_HOME, _name.lower() + ".json")))
 server.ACTIVITY_FILE = os.path.join("/tmp", f"smoke-activity-{os.getpid()}.jsonl")
 try:
     os.unlink(server.ACTIVITY_FILE)
@@ -138,6 +142,23 @@ def main():
     check("GET /api/health -> 200", st == 200)
     check("health has a status", rep.get("status") in ("ok", "warn", "critical", "unknown"))
     check("health has checks", isinstance(rep.get("checks"), list) and len(rep["checks"]) >= 1)
+
+    # 8) the after-the-build routes are wired up, and alerts are for admins only
+    js = {**auth, "Content-Type": "application/json"}
+    st, body = call("GET", "/api/missions", auth)
+    check("GET /api/missions -> 200", st == 200 and json.loads(body) == {"labs": []})
+    st, body = call("GET", "/api/presets", auth)
+    check("GET /api/presets -> 200", st == 200 and "presets" in json.loads(body))
+    st, _ = call("DELETE", "/api/presets/abc123", auth)
+    check("DELETE unknown preset -> 404", st == 404)
+    st, _ = call("POST", "/api/labs/NOPE/power", js, body=b'{"off_at":"23:30"}')
+    check("POST power for an unknown lab -> 404", st == 404)
+    st, body = call("GET", "/api/alerts", auth)
+    check("GET /api/alerts as admin -> 200, off by default", st == 200 and json.loads(body)["kind"] == "")
+    st, _ = call("POST", "/api/alerts", js, body=b'{"kind":"discord","webhook":"https://example.com/x"}')
+    check("POST a bad webhook -> 400", st == 400)
+    player = {"X-Lab-Request": "1", "Cookie": f"{server.COOKIE}={server.new_session('player', False)}"}
+    check("alerts are admin-only", call("GET", "/api/alerts", player)[0] == 403 and call("POST", "/api/alerts/test", player, body=b"{}")[0] == 403)
 
     print(f"\n{'PASS' if not FAILS else 'FAIL: ' + ', '.join(FAILS)}")
     sys.exit(1 if FAILS else 0)

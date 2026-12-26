@@ -16,6 +16,8 @@ Settings come from environment variables:
   LAB_WEB_TMP                         scratch space for downloads
 """
 
+import base64
+import datetime
 import hashlib
 import http.server
 import json
@@ -40,6 +42,7 @@ for _candidate in (os.environ.get("LAB_LIB"), os.path.join(HERE, "..", "lib"), "
         break
 
 import labcore as core  # noqa: E402
+import labops as ops  # noqa: E402
 
 STATIC_DIR = os.path.join(HERE, "static")
 BIND = os.environ.get("LAB_WEB_BIND", "0.0.0.0")
@@ -492,6 +495,9 @@ def _health_sampler():
             if prev and prev != rep["status"] and rep["status"] in ("warn", "critical"):
                 record_activity("system", "health", "node", rep["status"] != "critical",
                                 f"Node health is {rep['status']}.")
+                if rep["status"] == "critical":
+                    why = "; ".join(c["detail"] for c in rep["checks"] if c["status"] == "critical")
+                    send_alert("health", "Your server needs attention", why, bad=True, page="#/updates")
             prev = rep["status"]
         except Exception:   # noqa: BLE001 - a watchdog must never crash the server
             pass
@@ -526,7 +532,9 @@ def _pve_ctx():
 def pve_request(method, path, data=None, timeout=20):
     if not pve_enabled():
         raise ProxmoxError("Live monitoring isn't set up. Re-run setup.sh on the node.")
-    body = urllib.parse.urlencode(data).encode() if data else None
+    # doseq: Proxmox 8+ takes a command as a list, sent by repeating the parameter.
+    # Without it the whole list went over as one string and nothing ever ran.
+    body = urllib.parse.urlencode(data, doseq=True).encode() if data else None
     req = urllib.request.Request(f"{PROXMOX_URL}/api2/json{path}", data=body, method=method)
     req.add_header("Authorization", f"PVEAPIToken={PROXMOX_TOKEN_ID}={PROXMOX_TOKEN_SECRET}")
     try:
@@ -1002,7 +1010,7 @@ def compose(body):
         cfg, details = core.build_lab_config(bp_id, base, options, addons, dfir_template, profile)
     except ValueError as exc:
         raise ApiError(400, str(exc))
-    return cfg, details, {"info": info, "addons": addons, "profile": profile, "addon_na": na}
+    return cfg, details, {"info": info, "addons": addons, "profile": profile, "addon_na": na, "schema": schema}
 
 
 def lane_label(bp_id, vlan, members, tools_vlan):
@@ -1097,6 +1105,12 @@ def build_lab(body):
         raise ApiError(502, str(exc), stage=exc.stage)
     finally:
         CACHE.drop("ranges")
+    try:   # the build is already running, so nothing here may turn it into an error
+        recipe = ops.make_preset(name, "", {**body, "addons": extra["addons"]}, extra["schema"], time.time())
+        # A new lab starts with a clean slate, even if an old one had the same ID.
+        LABS.update(lambda d: d.__setitem__(range_id, {"recipe": recipe, "state": "DEPLOYING"}))
+    except (OSError, ValueError) as exc:
+        print(f"couldn't remember how {range_id} was built: {exc!r}", flush=True)
     return {"range_id": range_id, "message": f"Build started for {range_id}."}
 
 
@@ -1268,6 +1282,557 @@ def reset_domain_password(lab_id, vmid, username, password):
             msg = f"the domain has no account called '{username}'"
         raise ApiError(400, f"Reset failed: {msg[:300]}")
     return {"message": f"Domain password for {username} was reset."}
+
+
+# --------------------------------------------------------------------------
+# After the build: lab check, missions, automatic power-off, presets, alerts.
+# The decisions are in lib/labops.py; this is the part that touches the node.
+# --------------------------------------------------------------------------
+LABS = ops.Store(os.path.join(STATE_HOME, "lab-state.json"))
+PRESETS = ops.Store(os.path.join(STATE_HOME, "presets.json"))
+ALERTS = ops.Store(os.path.join(STATE_HOME, "alerts.json"))
+_INSECURE = ssl.create_default_context()   # lab tools all use self-signed certificates
+_INSECURE.check_hostname = False
+_INSECURE.verify_mode = ssl.CERT_NONE
+
+
+def _lab_entry(data, lab_id):
+    return data.setdefault(lab_id, {})
+
+
+class Probe:
+    """How the lab check and idle detection look at a real lab."""
+
+    def port(self, ip, port):
+        return _reachable(ip, port, timeout=2.5)
+
+    def guest(self, vmid, command):
+        if not pve_enabled():
+            raise ProxmoxError("Live monitoring isn't set up. Re-run setup.sh on the node.")
+        return pve_guest_exec(vmid, command, wait=60)
+
+    def cpu(self, vmid):
+        return float(pve_vm_status(vmid).get("cpu") or 0)
+
+    def web(self, url):
+        """True when something answers HTTP there, whatever it says."""
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url), timeout=8, context=_INSECURE):
+                return True
+        except urllib.error.HTTPError:
+            return True
+        except (urllib.error.URLError, OSError, ValueError):
+            return False
+
+    def elastic_hosts(self, ip, user, password):
+        query = {"size": 0, "query": {"range": {"@timestamp": {"gte": "now-1h"}}},
+                 "aggs": {"hosts": {"terms": {"field": "host.name", "size": 200}}}}
+        login = base64.b64encode(f"{user}:{password}".encode()).decode()
+        req = urllib.request.Request(f"https://{ip}:9200/logs-*,metrics-*/_search?ignore_unavailable=true",
+                                     data=json.dumps(query).encode(), method="POST",
+                                     headers={"Content-Type": "application/json", "Authorization": "Basic " + login})
+        with urllib.request.urlopen(req, timeout=15, context=_INSECURE) as resp:
+            data = json.loads(resp.read())
+        return [b["key"] for b in ((data.get("aggregations") or {}).get("hosts") or {}).get("buckets") or []]
+
+    def caldera_hosts(self, url):
+        """Machines whose agent has called home in the last 15 minutes."""
+        seen = []
+        for a in caldera_request(url, "GET", "/api/v2/agents") or []:
+            try:
+                last = datetime.datetime.fromisoformat(str(a.get("last_seen") or "").replace("Z", "+00:00"))
+                last = last if last.tzinfo else last.replace(tzinfo=datetime.timezone.utc)
+                fresh = time.time() - last.timestamp() < 900
+            except ValueError:
+                fresh = True   # a date we can't read isn't proof that it's gone
+            if fresh:
+                seen.append(str(a.get("host") or ""))
+        return seen
+
+
+PROBE = Probe()
+
+# ---- lab check
+_CHECKS = {}
+_CHECKS_LOCK = threading.Lock()
+AUTO_CHECK_WAIT = 60       # let services settle after a build before judging them
+AUTO_CHECK_RETRY = 150     # ... and give slow starters two more chances
+AUTO_CHECK_TRIES = 3
+
+
+def _lab_config(lab_id):
+    try:
+        return core.load_lab_config(lab_id)
+    except (core.LudusError, ValueError, OSError) as exc:
+        raise ApiError(502, f"Couldn't read how {lab_id} was built: {exc}")
+
+
+def run_lab_check(lab_id):
+    started = time.time()
+    lab = lab_detail(lab_id)
+    if lab["state"] == "DEPLOYING":
+        raise ApiError(409, "This lab is still building. The check runs by itself when it's done.")
+
+    def progress(done, total):
+        with _CHECKS_LOCK:
+            if lab_id in _CHECKS:
+                _CHECKS[lab_id].update(done=done, total=total)
+
+    results = ops.run_check(lab_id, lab, _lab_config(lab_id), PROBE, progress)
+    report = ops.summarise(results, time.time(), time.time() - started)
+    LABS.update(lambda d: _lab_entry(d, lab_id).__setitem__("check", report))
+    return report
+
+
+def start_check(lab_id, auto=False, then=None):
+    """Check a lab in the background. An automatic check retries before it reports
+    a problem, because big tools are still starting when a build finishes."""
+    check_lab_id(lab_id)
+    if not auto and lab_detail(lab_id)["state"] == "DEPLOYING":
+        raise ApiError(409, "This lab is still building. The check runs by itself when it's done.")
+    with _CHECKS_LOCK:
+        if lab_id in _CHECKS:
+            return False
+        _CHECKS[lab_id] = {"done": 0, "total": 0, "auto": auto}
+
+    def work():
+        report, error = None, ""
+        try:
+            for attempt in range(AUTO_CHECK_TRIES if auto else 1):
+                if auto:
+                    with _CHECKS_LOCK:
+                        _CHECKS[lab_id].update(done=0, total=0, again=bool(attempt))
+                    time.sleep(AUTO_CHECK_RETRY if attempt else AUTO_CHECK_WAIT)
+                report = run_lab_check(lab_id)
+                if not report["failed"]:
+                    break
+        except Exception as exc:   # noqa: BLE001 - say why instead of spinning for ever
+            error = str(exc)
+            LABS.update(lambda d: _lab_entry(d, lab_id).__setitem__("check_error", error))
+        else:
+            LABS.update(lambda d: _lab_entry(d, lab_id).pop("check_error", None))
+        finally:
+            with _CHECKS_LOCK:
+                _CHECKS.pop(lab_id, None)
+        if then:
+            then(report, error)
+
+    threading.Thread(target=work, daemon=True).start()
+    return True
+
+
+def check_info(lab_id, entry):
+    with _CHECKS_LOCK:
+        running = dict(_CHECKS[lab_id]) if lab_id in _CHECKS else None
+    return {"running": running, "report": entry.get("check"), "error": entry.get("check_error", "")}
+
+
+# ---- missions
+def _missions(lab_id):
+    return ops.missions_for(_lab_config(lab_id), pve_enabled())
+
+
+def missions_info(lab_id, user, missions=None):
+    missions = _missions(lab_id) if missions is None else missions
+    entry = LABS.read().get(lab_id) or {}
+    players = entry.get("missions") or {}
+    view = ops.mission_view(missions, players.get(user) or {}, ops.score_board(missions, players))
+    view["lab"] = lab_id
+    bad = [r["label"] for r in ((entry.get("check") or {}).get("results") or [])
+           if r["status"] == "fail" and r["label"] in ("People and departments", "Planted weaknesses")]
+    view["broken"] = bad
+    return view
+
+
+def missions_overview(user):
+    """Every built lab that has missions, for the picker on the Missions page."""
+    out, state = [], LABS.read()
+    for r in ranges():
+        lab_id = r.get("rangeID")
+        if not lab_id or r.get("rangeState") in ("NEVER DEPLOYED", "DESTROYED", "DESTROYING"):
+            continue
+        try:
+            missions = CACHE.get(f"missions:{lab_id}", 60, lambda: _missions(lab_id))
+        except ApiError:
+            continue
+        if not missions:
+            continue
+        rec = ((state.get(lab_id) or {}).get("missions") or {}).get(user) or {}
+        view = ops.mission_view(missions, rec, [])
+        out.append({"id": lab_id, "name": r.get("name") or "", "ready": r.get("rangeState") == "SUCCESS",
+                    **{k: view[k] for k in ("done", "total", "score", "max")}})
+    return {"labs": out}
+
+
+def _operations(lab_id):
+    """Finished CALDERA operations that actually did something."""
+    ops_list = caldera_request(_caldera_for(lab_id), "GET", "/api/v2/operations") or []
+    return [o for o in ops_list if o.get("state") == "finished" and (o.get("chain") or o.get("links"))]
+
+
+def _live_answer(lab_id, mission, answer):
+    """(solved, what to say) for a mission that's checked against the lab itself."""
+    if mission["live"] == "owned":
+        plan = ops.domain_plan(_lab_config(lab_id))
+        name = str(plan["vm"].get("vm_name", "")).replace("{{ range_id }}", lab_id)
+        dc = next((v for v in lab_detail(lab_id)["vms"] if v["name"] == name), None)
+        if not dc or not dc["on"]:
+            raise ApiError(409, "The domain controller is off, so I can't look. Power the lab on first.")
+        try:
+            code, out, err = PROBE.guest(dc["id"], ops.powershell(ops.owned_probe()))
+        except ProxmoxError as exc:
+            raise ApiError(502, f"Couldn't look on the domain controller: {exc}")
+        return "owned" in out.lower(), f"The description is still \"{out.strip()[:80] or 'empty'}\"."
+    done = _operations(lab_id)
+    if mission["live"] == "operation":
+        return bool(done), "No finished operation yet. Start one, or give the current one a few more minutes."
+    if not done:
+        raise ApiError(409, "There's no finished operation to find yet. Do the mission before this one first.")
+    used = {(link.get("ability") or {}).get("technique_id") for o in done for link in (o.get("chain") or o.get("links") or [])}
+    return ops.technique_ok(answer, [u for u in used if u]), "No operation in this lab used that one. IDs look like T1059 or T1059.001."
+
+
+def play_mission(lab_id, user, body):
+    check_lab_id(lab_id)
+    missions = _missions(lab_id)
+    mission = next((m for m in missions if m["id"] == body.get("mission")), None)
+    if not mission:
+        raise ApiError(404, "That mission isn't in this lab.")
+    do, correct, note = body.get("do"), None, ""
+    mine = (((LABS.read().get(lab_id) or {}).get("missions") or {}).get(user) or {}).get(mission["id"]) or {}
+    if mine.get("done"):
+        return {**missions_info(lab_id, user, missions), "correct": True}
+    if do == "answer":
+        if mission["live"]:
+            correct, note = _live_answer(lab_id, mission, str(body.get("answer") or "")[:200])
+        else:
+            correct, note = ops.answer_ok(mission, str(body.get("answer") or "")[:200]), "Not that one. Have another look."
+    elif do not in ("hint", "reveal"):
+        raise ApiError(400, "Unknown mission action.")
+
+    def save(data):
+        rec = _lab_entry(data, lab_id).setdefault("missions", {}).setdefault(user, {}).setdefault(mission["id"], {})
+        if rec.get("done"):
+            return
+        hints = min(int(rec.get("hints") or 0), len(mission["hints"]))
+        if do == "hint":
+            rec["hints"] = min(hints + 1, len(mission["hints"]))
+        elif do == "reveal":
+            if hints < len(mission["hints"]) or not mission["answers"]:
+                raise ApiError(400, "Use the hints first.")
+            rec.update(done=round(time.time()), points=0, revealed=True)
+        elif correct:
+            rec.update(done=round(time.time()), points=ops.earned(mission, hints))
+    LABS.update(save)
+    return {**missions_info(lab_id, user, missions), "correct": correct, "note": "" if correct else note}
+
+
+# ---- automatic power-off
+IDLE_SAMPLE = 300
+
+
+def power_info(lab_id, entry, state, any_on):
+    p = entry.get("power") or {}
+    info = {"off_at": p.get("off_at", ""), "idle_hours": p.get("idle_hours", 0), "can_idle": pve_enabled(),
+            "timezone": core.host_timezone(), "clock": time.strftime("%H:%M"), "next": None, "in_use": p.get("in_use", "")}
+    if any_on and state != "DEPLOYING":
+        action, why, when = ops.power_decision(p, datetime.datetime.now(), time.time())
+        if when:
+            info["next"] = {"when": when, "why": why, "soon": bool(action)}
+    if p.get("off_at"):
+        info["skipping"] = ops.next_off(p["off_at"], datetime.datetime.now()).strftime("%Y-%m-%d") == p.get("skip")
+    return info
+
+
+def set_power(lab_id, body):
+    check_lab_id(lab_id)
+    now, clock = time.time(), datetime.datetime.now()
+    if not any(r.get("rangeID") == lab_id for r in ranges()):
+        raise ApiError(404, f"There's no lab called {lab_id}.")
+
+    if body.get("touch"):
+        touch_lab(lab_id)
+        return {"message": "Noted."}
+
+    def change(data):
+        p = _lab_entry(data, lab_id).setdefault("power", {})
+        if body.get("skip"):   # "keep it on": let this one go by, and restart the idle clock
+            when = ops.next_off(p["off_at"], clock) if p.get("off_at") else None
+            if when and when - clock <= datetime.timedelta(minutes=ops.WARN_MINUTES):
+                p["skip"] = when.strftime("%Y-%m-%d")
+            p.update(idle_since=now, warned="")
+        else:
+            clean = ops.valid_power(body)
+            if clean["idle_hours"] and not pve_enabled():
+                raise ValueError("Idle power-off needs live monitoring. Re-run setup.sh on the node to turn it on.")
+            # Setting a time that has just gone means tomorrow, not right now.
+            when = ops.next_off(clean["off_at"], clock) if clean["off_at"] else None
+            p.clear()
+            p.update(clean, idle_since=now, last_off=when.strftime("%Y-%m-%d") if when and when <= clock else "")
+    try:
+        LABS.update(change)
+    except ValueError as exc:
+        raise ApiError(400, str(exc))
+    return {"message": "Saved."}
+
+
+def touch_lab(lab_id):
+    """Somebody just did something with this lab, so it isn't idle."""
+    def change(data):
+        p = (data.get(lab_id) or {}).get("power")
+        if p and p.get("idle_hours"):
+            p["idle_since"] = time.time()
+    LABS.update(change)
+
+
+def _update_power(lab_id, **changes):
+    def change(data):
+        p = (data.get(lab_id) or {}).get("power")
+        if p is not None:
+            p.update(changes)
+    LABS.update(change)
+
+
+def _idle_machines(lab_id):
+    """The machines a person would sit at: not the router, not the tool servers."""
+    cfg = _lab_config(lab_id)
+    entries = {str(v.get("vm_name", "")).replace("{{ range_id }}", lab_id): v for v in core.vms(cfg)}
+    return [{"id": v["id"], "name": v["name"], "windows": core.is_windows(entries[v["name"]])}
+            for v in lab_detail(lab_id)["vms"]
+            if v["on"] and not v["router"] and v["name"] in entries and not core.is_tool(entries[v["name"]])]
+
+
+def _sample_idle(lab_id):
+    busy, why = ops.lab_in_use(_idle_machines(lab_id), PROBE)
+    changes = {"sampled": time.time(), "in_use": why if busy else ""}
+    if busy:
+        changes.update(idle_since=time.time(), warned="")
+    _update_power(lab_id, **changes)
+    return busy
+
+
+def _auto_power(lab_id, p):
+    """One look at one running lab. Called every few seconds by the watcher."""
+    if p.get("idle_hours"):
+        if not p.get("idle_since"):
+            _update_power(lab_id, idle_since=time.time())
+        elif time.time() - (p.get("sampled") or 0) > IDLE_SAMPLE:
+            _sample_idle(lab_id)
+        p = (LABS.read().get(lab_id) or {}).get("power") or {}
+    action, why, when = ops.power_decision(p, datetime.datetime.now(), time.time())
+    if not action:
+        return
+    if "without anyone" in why and _sample_idle(lab_id):
+        return   # somebody turned up since the last look
+    if action == "warn":
+        key = f"{why}|{when}"
+        if p.get("warned") != key:
+            _update_power(lab_id, warned=key)
+            send_alert("power", f"{lab_id} powers off at {when}", f"Reason: {why}. Open the lab and press Keep it on to stop that.",
+                       page=_lab_page(lab_id))
+        return
+    # Note it first, so a failure is retried next time round rather than every 20 seconds.
+    changes = {"idle_since": None, "warned": ""}
+    if "power-off" in why:
+        changes["last_off"] = ops.next_off(p["off_at"], datetime.datetime.now()).strftime("%Y-%m-%d")
+    _update_power(lab_id, **changes)
+    threading.Thread(target=_power_off_now, args=(lab_id, why), daemon=True).start()
+
+
+def _power_off_now(lab_id, why):
+    try:
+        core.result_message(core.run(["power", "off", "-n", "all", "-r", lab_id], 300))
+        record_activity("BASTION", "auto_power_off", lab_id, True, f"Reason: {why}.")
+        send_alert("power", f"{lab_id} is powered off", f"Reason: {why}.", page=_lab_page(lab_id))
+    except core.LudusError as exc:
+        record_activity("BASTION", "auto_power_off", lab_id, False, str(exc))
+        send_alert("power", f"{lab_id} didn't power off", str(exc)[:200], bad=True, page=_lab_page(lab_id))
+    finally:
+        CACHE.drop("ranges")
+
+
+def lab_extras(lab_id, user):
+    """What the lab page shows on top of the machines themselves."""
+    entry = LABS.read().get(lab_id) or {}
+    r = next((x for x in ranges() if x.get("rangeID") == lab_id), {})
+    on = any(v.get("poweredOn") for v in r.get("VMs") or []) if r.get("VMs") is not None else True
+    try:
+        missions = CACHE.get(f"missions:{lab_id}", 60, lambda: _missions(lab_id))
+    except ApiError:
+        missions = []
+    mine = ops.mission_view(missions, (entry.get("missions") or {}).get(user) or {}, [])
+    return {"check": check_info(lab_id, entry), "power": power_info(lab_id, entry, r.get("rangeState"), on),
+            "missions": {k: mine[k] for k in ("done", "total", "score", "max")}, "can_save": bool(entry.get("recipe"))}
+
+
+# ---- alerts
+TOPIC_IDEA = "bastion-" + secrets.token_hex(6)   # the same until a restart, so it can't change under someone mid-setup
+
+
+def _lab_page(lab_id):
+    return "#/labs/" + urllib.parse.quote(str(lab_id))
+
+
+def alerts_info():
+    s = ALERTS.read()
+    hook = s.get("webhook") or ""
+    return {"kind": s.get("kind", ""), "server": s.get("server", "https://ntfy.sh"), "topic": s.get("topic", ""),
+            "webhook_set": bool(hook), "events": {**ops.ALERT_EVENTS, **(s.get("events") or {})}, "last": s.get("last"),
+            "suggest": TOPIC_IDEA}
+
+
+def save_alerts(body, site):
+    try:
+        clean = ops.valid_alerts(body, ALERTS.read())
+    except ValueError as exc:
+        raise ApiError(400, str(exc))
+    clean["site"] = site
+
+    def change(data):
+        data.clear()
+        data.update(clean)
+    ALERTS.update(change)
+    return {"message": "Alerts are off." if not clean["kind"] else "Saved."}
+
+
+def deliver_alert(settings, title, message, bad=False, page="", tries=3):
+    """Send one alert now. Returns an error message, or '' when it got through."""
+    link = settings.get("site", "") + "/" + page if settings.get("site") and page else ""
+    url, body = ops.alert_request(settings, title, message, bad, link)
+    error = ""
+    for attempt in range(tries):
+        if attempt:
+            time.sleep(4 * attempt)
+        req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+                                     headers={"Content-Type": "application/json", "User-Agent": f"BASTION/{core.VERSION}"})
+        try:
+            with urllib.request.urlopen(req, timeout=15):
+                error = ""
+                break
+        except urllib.error.HTTPError as exc:
+            error = {401: "it needs a login", 403: "it refused the message", 404: "that address doesn't exist any more",
+                     429: "it says we're sending too many"}.get(exc.code, f"it answered with error {exc.code}")
+            if exc.code in (400, 401, 403, 404):
+                break
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            error = f"couldn't reach it ({getattr(exc, 'reason', exc)})"
+    ALERTS.update(lambda d: d.__setitem__("last", {"ts": time.time(), "title": title, "error": error}))
+    return error
+
+
+def send_alert(event, title, message, bad=False, page=""):
+    settings = ALERTS.read()
+    if not settings.get("kind") or not (settings.get("events") or {}).get(event, True):
+        return
+    threading.Thread(target=deliver_alert, args=(settings, title, message, bad, page), daemon=True).start()
+
+
+# ---- presets
+def presets_info():
+    return {"presets": sorted(({"id": k, **v} for k, v in PRESETS.read().items()), key=lambda p: p["name"].lower())}
+
+
+def save_preset(user, body):
+    if body.get("lab"):   # from a lab that's already built
+        recipe = (LABS.read().get(check_lab_id(str(body["lab"]))) or {}).get("recipe")
+        if not recipe:
+            raise ApiError(404, "This lab was built before BASTION remembered settings, so there's nothing to save. "
+                                "Set it up once in Build a lab and save it there.")
+        source = {k: recipe[k] for k in ("blueprint", "options", "addons", "dfir_template", "ram_profile")}
+        schema = core.lab_schema(source["blueprint"], blueprint_config(source["blueprint"]))
+    else:
+        cfg, details, extra = compose(body)   # refuses anything that couldn't be built
+        source, schema = {**body, "addons": extra["addons"]}, extra["schema"]
+    try:
+        preset = ops.make_preset(body.get("name"), user, source, schema, time.time())
+    except ValueError as exc:
+        raise ApiError(400, str(exc))
+
+    def add(data):
+        same = next((k for k, v in data.items() if v["name"].lower() == preset["name"].lower()), None)
+        if same and not body.get("replace"):
+            raise ApiError(409, f"There's already a preset called {preset['name']}.", exists=True)
+        if not same and len(data) >= ops.MAX_PRESETS:
+            raise ApiError(400, "That's the most presets BASTION keeps. Delete one first.")
+        data[same or secrets.token_hex(4)] = preset
+    PRESETS.update(add)
+    return {"message": f"Saved {preset['name']}. It's at the top of Build a lab."}
+
+
+def delete_preset(preset_id):
+    if not PRESETS.update(lambda d: d.pop(preset_id, None)):
+        raise ApiError(404, "That preset is already gone.")
+    return {"message": "Preset deleted."}
+
+
+# ---- the watcher: notices finished builds and runs automatic power-off
+_GONE = {}
+
+
+def _build_finished(lab_id, state):
+    if state == "SUCCESS":
+        def report(result, error):
+            LABS.update(lambda d: (d.get(lab_id) or {}).pop("check_due", None))
+            if not result:
+                send_alert("builds", f"{lab_id} is built", f"The lab check couldn't run: {error}", bad=True, page=_lab_page(lab_id))
+            elif result["failed"]:
+                names = [r["label"] for r in result["results"] if r["status"] == "fail"]
+                more = f" and {len(names) - 4} more" if len(names) > 4 else ""
+                send_alert("builds", f"{lab_id} is built, with problems", f"Not working: {', '.join(names[:4])}{more}.", bad=True, page=_lab_page(lab_id))
+            else:
+                extra = f" {result['unknown']} couldn't be checked." if result["unknown"] else ""
+                send_alert("builds", f"{lab_id} is ready", f"{result['passed']} of {result['total']} checks passed.{extra}", page=_lab_page(lab_id))
+        # Remembered on disk, so an update that restarts BASTION right now doesn't lose it.
+        LABS.update(lambda d: _lab_entry(d, lab_id).__setitem__("check_due", True))
+        start_check(lab_id, auto=True, then=report)
+    elif state == "ERROR":
+        send_alert("builds", f"{lab_id} failed to build", "Open the lab and press Show build errors to see why.", bad=True, page=_lab_page(lab_id))
+
+
+def watch_once():
+    """One pass over every lab. Raises if Ludus can't be asked, so an outage is
+    never mistaken for labs having been deleted."""
+    listed = core.ludus_json("range", "list", "all")
+    if not isinstance(listed, list):
+        return
+    labs = {r["rangeID"]: r for r in listed if r.get("rangeID")}
+    known = LABS.read()
+    for lab_id in known:
+        _GONE[lab_id] = 0 if lab_id in labs else _GONE.get(lab_id, 0) + 1
+        if _GONE[lab_id] >= 3:   # deleted: a future lab with this ID shouldn't inherit its scores
+            LABS.update(lambda d: d.pop(lab_id, None))
+            _GONE.pop(lab_id)
+    for lab_id, r in labs.items():
+        state, entry = r.get("rangeState") or "", known.get(lab_id) or {}
+        if entry.get("state") != state:
+            LABS.update(lambda d: _lab_entry(d, lab_id).__setitem__("state", state))
+            if entry.get("state") == "DEPLOYING":
+                CACHE.drop("ranges", "missions")
+                _build_finished(lab_id, state)
+        elif entry.get("check_due") and state == "SUCCESS" and lab_id not in _CHECKS:
+            _build_finished(lab_id, state)
+        p = entry.get("power") or {}
+        if state == "DEPLOYING" or not (p.get("off_at") or p.get("idle_hours")):
+            continue
+        try:
+            vms = r.get("VMs")
+            if vms is None:
+                vms = core.ludus_json("range", "list", "-r", lab_id).get("VMs") or []
+            if any(v.get("poweredOn") for v in vms):
+                _auto_power(lab_id, p)
+            elif p.get("idle_since"):
+                _update_power(lab_id, idle_since=None, in_use="")
+        except Exception as exc:   # noqa: BLE001 - one odd lab mustn't stop the others
+            print(f"auto power-off for {lab_id}: {exc!r}", flush=True)
+
+
+def _watcher():
+    while True:
+        try:
+            watch_once()
+        except Exception:   # noqa: BLE001 - Ludus restarting, most likely; look again shortly
+            pass
+        time.sleep(20)
 
 
 def log_text(args):
@@ -1789,6 +2354,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         ("GET", r"/api/labs", "labs", True),
         ("GET", r"/api/labs/(?P<id>[^/]+)", "lab", True),
         ("GET", r"/api/labs/(?P<id>[^/]+)/stats", "lab_stats", True),
+        ("POST", r"/api/labs/(?P<id>[^/]+)/check", "lab_check", True),
+        ("GET", r"/api/labs/(?P<id>[^/]+)/missions", "lab_missions", True),
+        ("POST", r"/api/labs/(?P<id>[^/]+)/missions", "lab_missions", True),
+        ("POST", r"/api/labs/(?P<id>[^/]+)/power", "lab_power", True),
+        ("GET", r"/api/missions", "missions", True),
+        ("GET", r"/api/presets", "presets", True),
+        ("POST", r"/api/presets", "presets", True),
+        ("DELETE", r"/api/presets/(?P<preset_id>[0-9a-f]+)", "preset_delete", True),
+        ("GET", r"/api/alerts", "alerts", True),
+        ("POST", r"/api/alerts", "alerts", True),
+        ("POST", r"/api/alerts/test", "alerts_test", True),
         ("GET", r"/api/labs/(?P<id>[^/]+)/log", "lab_log", True),
         ("GET", r"/api/labs/(?P<id>[^/]+)/errors", "lab_errors", True),
         ("GET", r"/api/labs/(?P<id>[^/]+)/snapshots", "lab_snapshots", True),
@@ -1943,6 +2519,47 @@ class Handler(http.server.BaseHTTPRequestHandler):
                          "storage": storage, "cpu": cpu, "uptime": uptime, "running_vms": running,
                          "monitoring": pve_enabled(), "labs": len(ranges())})
 
+    def api_lab_check(self, user, id):
+        self._json(200, {"started": start_check(id)})
+
+    def api_lab_missions(self, user, id):
+        check_lab_id(id)
+        self._json(200, play_mission(id, user, self._body()) if self.command == "POST" else missions_info(id, user))
+
+    def api_missions(self, user):
+        self._json(200, missions_overview(user))
+
+    def api_lab_power(self, user, id):
+        self._json(200, set_power(id, self._body()))
+
+    def api_presets(self, user):
+        self._json(200, save_preset(user, self._body()) if self.command == "POST" else presets_info())
+
+    def api_preset_delete(self, user, preset_id):
+        self._json(200, delete_preset(preset_id))
+
+    def _admin_only(self):
+        if not self._is_admin():
+            raise ApiError(403, "Only the admin account can change alerts.")
+
+    def api_alerts(self, user):
+        self._admin_only()
+        if self.command != "POST":
+            return self._json(200, alerts_info())
+        # Alerts link back to the address you're using right now, so a tap opens the lab.
+        site = f"{'http' if PLAIN_HTTP else 'https'}://{self.headers.get('Host') or ''}"
+        self._json(200, save_alerts(self._body(), site if re.fullmatch(r"https?://[\w.:\[\]-]+", site) else ""))
+
+    def api_alerts_test(self, user):
+        self._admin_only()
+        settings = ALERTS.read()
+        if not settings.get("kind"):
+            raise ApiError(400, "Save your alert settings first.")
+        error = deliver_alert(settings, "BASTION alerts are working", "You'll hear from me here when something happens.", page="#/labs", tries=1)
+        if error:
+            raise ApiError(502, f"That didn't get through: {error}.")
+        self._json(200, {"message": "Sent. Check your phone."})
+
     def api_lab_stats(self, user, id):
         self._json(200, lab_stats(id))
 
@@ -2023,7 +2640,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._json(200, labs_payload())
 
     def api_lab(self, user, id):
-        self._json(200, lab_detail(id))
+        self._json(200, {**lab_detail(id), **lab_extras(id, user)})
 
     def api_lab_log(self, user, id):
         check_lab_id(id)
@@ -2049,6 +2666,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             record_activity(user, action, id, False, str(exc))
             raise
         record_activity(user, action, id, True, result.get("message") if isinstance(result, dict) else "")
+        touch_lab(id)
         self._json(200, result)
 
     def api_job(self, user, job_id):
@@ -2109,6 +2727,7 @@ def main():
         scheme = "https"
     print(f"Lab launcher web GUI {core.VERSION} listening on {scheme}://{BIND}:{PORT}", flush=True)
     threading.Thread(target=_health_sampler, daemon=True).start()
+    threading.Thread(target=_watcher, daemon=True).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

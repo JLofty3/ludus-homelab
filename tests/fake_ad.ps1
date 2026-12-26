@@ -1,8 +1,9 @@
 # A tiny in-memory Active Directory, so the homelab_ad_users script can be run
 # without Windows. It is strict where real AD is strict (parameter types, parents
 # must exist, unique names) because the script swallows errors per object.
-# Usage: pwsh fake_ad.ps1 <script.ps1> <params.json> [runs] [failDomainLookups]
-param([string]$ScriptPath, [string]$ParamsPath, [int]$Runs = 1, [int]$NotReady = 0)
+# Usage: pwsh fake_ad.ps1 <script.ps1> <params.json> [runs] [failDomainLookups] [more.ps1 ...]
+# Extra scripts run afterwards against the same directory; their output is returned.
+param([string]$ScriptPath, [string]$ParamsPath, [int]$Runs = 1, [int]$NotReady = 0, [string]$Then = '')
 $global:DN = 'DC=range,DC=lab'; $global:OU = @{}; $global:GR = @{}; $global:US = @{}; $global:ACL = @{}; $global:NotReady = $NotReady
 function global:Import-Module { }
 function global:Start-Sleep { }
@@ -25,6 +26,7 @@ function global:New-ADGroup { [CmdletBinding()] param([string]$Name, [string]$Gr
 function global:Add-ADGroupMember { [CmdletBinding()] param([string]$Identity, [string]$Members)
   if (-not $global:GR.ContainsKey($Identity)) { throw 'no such group' }; if ($global:GR[$Identity] -notcontains $Members) { [void]$global:GR[$Identity].Add($Members) } }
 function global:Get-ADUser { [CmdletBinding()] param([Parameter(Position = 0)][string]$Identity, [string]$Filter, [string[]]$Properties)
+  if ($Filter -eq 'Enabled -eq $true') { return $global:US.Values }
   $n = if ($Filter) { Get-Wanted $Filter } else { $Identity }
   if ($global:US[$n]) { $global:US[$n] } elseif (-not $Filter) { throw "Cannot find an object with identity: '$n'" } }
 function global:New-ADUser { [CmdletBinding()] param([string]$Name, [string]$GivenName, [string]$Surname, [string]$SamAccountName, [string]$UserPrincipalName,
@@ -33,9 +35,13 @@ function global:New-ADUser { [CmdletBinding()] param([string]$Name, [string]$Giv
   if ($global:US[$SamAccountName]) { throw 'account exists' }; if ($global:US.Values | Where-Object { $_.DistinguishedName -eq "CN=$Name,$Path" }) { throw 'name in use' }
   $pw = [Net.NetworkCredential]::new('', $AccountPassword).Password
   $global:US[$SamAccountName] = [pscustomobject]@{ Name = $Name; Surname = $Surname; SamAccountName = $SamAccountName; DistinguishedName = "CN=$Name,$Path"; SID = "S-$SamAccountName"
-    Password = $pw; SPN = @($ServicePrincipalNames); NoPreAuth = $false } }
-function global:Set-ADUser { [CmdletBinding()] param([Parameter(Position = 0)][string]$Identity, [hashtable]$ServicePrincipalNames)
-  if (-not $global:US[$Identity]) { throw 'no such user' }; $global:US[$Identity].SPN = @($ServicePrincipalNames.Replace) }
+    Password = $pw; Department = $Department; Description = $Description; SPN = @($ServicePrincipalNames); NoPreAuth = $false } |
+    Add-Member -PassThru ScriptProperty ServicePrincipalNames { @($this.SPN | Where-Object { $_ }) } |
+    Add-Member -PassThru ScriptProperty DoesNotRequirePreAuth { $this.NoPreAuth } }
+function global:Set-ADUser { [CmdletBinding()] param([Parameter(Position = 0)][string]$Identity, [hashtable]$ServicePrincipalNames, [string]$Description)
+  if (-not $global:US[$Identity]) { throw 'no such user' }
+  if ($ServicePrincipalNames) { $global:US[$Identity].SPN = @($ServicePrincipalNames.Replace) }
+  if ($Description) { $global:US[$Identity].Description = $Description } }
 function global:Set-ADAccountControl { [CmdletBinding()] param([string]$Identity, [bool]$DoesNotRequirePreAuth)
   if (-not $global:US[$Identity]) { throw 'no such user' }; $global:US[$Identity].NoPreAuth = $DoesNotRequirePreAuth }
 function global:New-Object { param([Parameter(Position = 0)][string]$TypeName, [Parameter(Position = 1)][object[]]$ArgumentList)
@@ -43,7 +49,8 @@ function global:New-Object { param([Parameter(Position = 0)][string]$TypeName, [
   Microsoft.PowerShell.Utility\New-Object -TypeName $TypeName -ArgumentList $ArgumentList }
 function global:Get-Acl { [CmdletBinding()] param([string]$Path)
   $dn = $Path -replace '^AD:\\', ''; if (-not ($global:US.Values | Where-Object DistinguishedName -eq $dn)) { throw "no such object $dn" }
-  $o = [pscustomobject]@{ Rules = [Collections.ArrayList]@() }; $o | Add-Member ScriptMethod AddAccessRule { param($r) [void]$this.Rules.Add($r) }; $o }
+  $o = [pscustomobject]@{ Rules = [Collections.ArrayList]@($global:ACL[$dn] | Where-Object { $_ }) }
+  $o | Add-Member ScriptProperty Access { $this.Rules | ForEach-Object { [pscustomobject]@{ ActiveDirectoryRights = $_.Right; AccessControlType = 'Allow'; IdentityReference = $_.Who -replace '^S-', 'RANGE\' } } }; $o | Add-Member ScriptMethod AddAccessRule { param($r) [void]$this.Rules.Add($r) }; $o }
 function global:Set-Acl { [CmdletBinding()] param([string]$Path, $AclObject) $global:ACL[($Path -replace '^AD:\\', '')] = @($AclObject.Rules) }
 # Types that only exist on Windows
 Add-Type 'namespace System.DirectoryServices { public enum ActiveDirectoryRights { GenericAll } }' -ErrorAction SilentlyContinue
@@ -52,5 +59,12 @@ $global:Ansible = [pscustomobject]@{ Result = $null; Failed = $false; Changed = 
 $body = Get-Content -Raw $ScriptPath; $in = @{}; $err = $null
 (Microsoft.PowerShell.Utility\ConvertFrom-Json (Get-Content -Raw $ParamsPath)).PSObject.Properties | ForEach-Object { $in[$_.Name] = $_.Value }
 $log = for ($r = 0; $r -lt $Runs; $r++) { try { & ([scriptblock]::Create($body)) @in } catch { $err = "$_" } }
-[pscustomobject]@{ error = $err; output = "$log"; result = $global:Ansible.Result
+# What a member server looks like to the lab check
+function global:Get-CimInstance { [pscustomobject]@{ PartOfDomain = $true; Domain = 'range.lab'; DomainRole = 3 } }
+function global:Test-ComputerSecureChannel { [CmdletBinding()] param() $true }
+function global:Get-Service { [CmdletBinding()] param([string]$Name)
+  @{ 'Elastic Agent' = 'Running'; 'Sysmon64' = 'Running'; 'WazuhSvc' = 'Stopped' }.GetEnumerator() | Where-Object { $_.Key -like $Name } |
+    ForEach-Object { [pscustomobject]@{ Name = $_.Key; Status = $_.Value } } }
+$more = @($Then -split ';' | Where-Object { $_ } | ForEach-Object { try { (& ([scriptblock]::Create((Get-Content -Raw $_))) | Out-String).Trim() } catch { "ERROR: $_" } })
+[pscustomobject]@{ then = $more; error = $err; output = "$log"; result = $global:Ansible.Result
   ous = @($global:OU.Keys | Sort-Object); users = @($global:US.Values | Sort-Object SamAccountName); groups = $global:GR; acl = $global:ACL } | ConvertTo-Json -Depth 6 -Compress

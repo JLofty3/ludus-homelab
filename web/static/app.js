@@ -33,6 +33,14 @@
     return isNaN(d) ? "never" : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   };
 
+  const ago = (ts) => {
+    const s = Math.max(0, Date.now() / 1000 - ts);
+    if (s < 60) return "just now";
+    if (s < 3600) return Math.floor(s / 60) + "m ago";
+    if (s < 86400) return Math.floor(s / 3600) + "h ago";
+    return Math.floor(s / 86400) + "d ago";
+  };
+
   // Loading affordances: a shimmer skeleton and an indeterminate progress bar.
   function skeletonStack(lines) {
     return h("div", { class: "sk-stack", "aria-hidden": "true" },
@@ -92,6 +100,10 @@
     phone: [["rect", { x: 7, y: 2.5, width: 10, height: 19, rx: 2 }], ["path", { d: "M11 18.5h2" }]],
     people: [["circle", { cx: 8, cy: 8, r: 2.6 }], ["circle", { cx: 16, cy: 8, r: 2.6 }],
       ["path", { d: "M3.5 19v-1a4 4 0 014-4h1a4 4 0 013.4 1.9M12.6 15.9A4 4 0 0115.5 14h1a4 4 0 014 4v1" }]],
+    flag: [["path", { d: "M5 21V4M5 4.5c5-2.5 8 2.5 14 0v9c-6 2.5-9-2.5-14 0" }]],
+    bell: [["path", { d: "M6 16.5V11a6 6 0 0112 0v5.5l1.5 2h-15z" }], ["path", { d: "M10 21h4" }]],
+    power: [["path", { d: "M12 3v8" }], ["path", { d: "M7 6.6a7.5 7.5 0 1010 0" }]],
+    bookmark: [["path", { d: "M6 3.5h12v17l-6-4.5-6 4.5z" }]],
     info: [["circle", { cx: 12, cy: 12, r: 9 }], ["path", { d: "M12 11v5.5" }], ["circle", { cx: 12, cy: 7.8, r: 1, fill: "currentColor", stroke: "none" }]],
     chip: [["rect", { x: 6, y: 6, width: 12, height: 12, rx: 1.5 }], ["rect", { x: 9.5, y: 9.5, width: 5, height: 5, rx: 0.8 }], ["path", { d: "M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2" }]],
   };
@@ -544,6 +556,7 @@
         state.node ? h("span", { class: "brand-node", text: state.node }) : null),
       h("nav", { class: "nav", "aria-label": "Sections" },
         link("#/build", "Build a lab", "build", "build"), link("#/labs", "My labs", "labs", "grid"),
+        link("#/missions", "Missions", "missions", "flag"),
         link("#/templates", "Templates", "templates", "stack"), link("#/connect", "Connect", "connect", "connect"),
         state.admin ? link("#/red", "Red", "red", "spark") : null,
         state.admin ? link("#/people", "People", "people", "people") : null,
@@ -586,7 +599,7 @@
       h("div", { class: "field" }, h("label", { for: "u", text: "Username" }), user),
       h("div", { class: "field" }, h("label", { for: "p", text: "Password" }), pass),
       err, submit,
-      h("p", { class: "auth-foot", text: "Runs entirely on your own node · nothing leaves your network." }));
+      h("p", { class: "auth-foot", text: "Runs entirely on your own node." }));
     form.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       err.textContent = "";
@@ -626,6 +639,7 @@
     if (section === "welcome") { viewSetup(); return; }
     if (section === "people") { viewAccounts(); return; }
     if (section === "labs") viewLabs(id ? decodeURIComponent(id) : null);
+    else if (section === "missions") viewMissions(id ? decodeURIComponent(id) : null);
     else if (section === "templates") viewTemplates();
     else if (section === "red") viewRed();
     else if (section === "connect") viewConnect();
@@ -648,7 +662,7 @@
 
   // Keyboard shortcuts: press "g" then a letter to jump between sections, "?" for
   // help. Ignored while typing, when a modal is open, or before sign-in.
-  const SHORTCUTS = { b: ["#/build", "Build a lab"], l: ["#/labs", "My labs"], t: ["#/templates", "Templates"],
+  const SHORTCUTS = { b: ["#/build", "Build a lab"], l: ["#/labs", "My labs"], m: ["#/missions", "Missions"], t: ["#/templates", "Templates"],
     c: ["#/connect", "Connect"], u: ["#/updates", "Updates"], a: ["#/about", "About"] };
   let _gPending = false, _gTimer = null;
   function showShortcutsHelp() {
@@ -680,13 +694,14 @@
   // ---------------------------------------------------------------- build
   async function viewBuild() {
     const B = state.build;
+    state.confirmWhenReady = false;
     const form = h("div", { class: "steps" });
     const plan = h("aside", { class: "plan", "aria-labelledby": "plan-title" });
     shell("build", h("div", { class: "build" }, form, plan));
     form.append(h("section", { class: "step" }, h("div", { class: "skeleton sk-card" }), skeletonStack(4)));
     plan.append(loadingBar("Loading the catalogue…", true));
 
-    try { state.catalog = await api("GET", "/api/catalog"); }
+    try { [state.catalog] = await Promise.all([api("GET", "/api/catalog"), loadPresets()]); }
     catch (e) { form.replaceChildren(h("div", { class: "notice bad", text: e.message })); plan.replaceChildren(); return; }
     const labs = state.catalog.labs;
     if (!labs.length) {
@@ -811,8 +826,83 @@
         h("div", { class: "field" }, h("label", { for: "range-id", text: "Lab ID" }), idInput,
           h("p", { class: "help", id: "range-id-help", text: "Short; used in VM names. Letters, digits and hyphens." }), idError),
         h("div", { class: "field" }, h("label", { for: "range-name", text: "Display name" }), nameInput))));
-    form.replaceChildren(...steps);
+    const presets = h("div", {});
+    form.replaceChildren(presets, ...steps);
+    drawPresets(presets, form, plan);
     renderProfiles();
+  }
+
+  // Saved setups, above the steps. One click fills the form in and opens the usual
+  // summary; the section isn't there at all until something has been saved.
+  function drawPresets(box, form, plan) {
+    const saved = state.presets || [];
+    box.hidden = !saved.length;
+    if (!saved.length) { box.replaceChildren(); return; }
+    const card = (p) => {
+      const lab = state.catalog.labs.find((l) => l.blueprint === p.blueprint);
+      const what = lab ? [lab.title, p.addons.length ? plural(p.addons.length, "add-on") : null, p.ram_profile === "lean" ? "lean" : null].filter(Boolean).join(", ")
+        : "This lab isn't in the catalogue any more";
+      return h("div", { class: "preset" },
+        h("button", { type: "button", class: "preset-main", disabled: !lab, onclick: () => usePreset(p, form, plan) },
+          h("span", { class: "preset-name" }, icon("bookmark"), h("span", { text: p.name })),
+          h("span", { class: "muted small", text: what })),
+        confirmButton("Delete", "Sure?", "btn-quiet btn-sm", async () => {
+          try { await api("DELETE", `/api/presets/${p.id}`); state.presets = saved.filter((x) => x.id !== p.id); }
+          catch (e) { toast(e.message, "bad"); await loadPresets(); }
+          drawPresets(box, form, plan);
+        }));
+    };
+    box.replaceChildren(h("section", { class: "step presets", "aria-labelledby": "presets-title" },
+      h("h2", { id: "presets-title", text: "Your presets" }), h("div", { class: "preset-list" }, saved.map(card))));
+  }
+
+  async function loadPresets() {
+    try { state.presets = (await api("GET", "/api/presets")).presets; } catch { state.presets = state.presets || []; }
+  }
+
+  function usePreset(p, form, plan) {
+    const B = state.build;
+    selectLab(state.catalog.labs.find((l) => l.blueprint === p.blueprint));
+    Object.assign(B.options, p.options);
+    B.addons = [...p.addons];
+    B.dfir_template = p.dfir_template || null;
+    B.ram_profile = p.ram_profile;
+    B.name = p.name; B.nameTouched = true;
+    // Passwords aren't kept in a preset, so those have to be typed before building.
+    state.confirmWhenReady = !p.ask.length;
+    if (p.ask.length) toast(`${p.name} is filled in. Presets don't keep passwords, so set this again: ${p.ask.join(", ")}.`);
+    renderForm(form, plan);
+    requestPlan(plan);
+  }
+
+  // Ask for a name, then save. `source` is a build form, or {lab} for a built lab.
+  function savePreset(source, suggested) {
+    let m;
+    const name = h("input", { type: "text", id: "preset-name", maxlength: "60", value: suggested || "", autocomplete: "off" });
+    const err = h("p", { class: "error", role: "alert" });
+    const go = h("button", { class: "btn btn-build", type: "button", text: "Save preset" });
+    let replace = false;
+    name.addEventListener("input", () => { replace = false; go.textContent = "Save preset"; err.textContent = ""; });
+    const save = () => act(go, async () => {
+      err.textContent = "";
+      try {
+        const r = await api("POST", "/api/presets", { ...source, name: name.value, replace });
+        m.close(); toast(r.message);
+        await loadPresets();
+        const box = document.querySelector(".steps > div"), form = document.querySelector(".steps"), plan = document.querySelector(".plan");
+        if (box && form && plan && state.catalog) drawPresets(box, form, plan);
+      } catch (e) {
+        err.textContent = e.message;
+        if (e.data.exists) replace = true;
+      }
+    }, "Saving").then(() => { if (replace) go.textContent = "Replace it"; });
+    go.addEventListener("click", save);
+    name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } });
+    m = modal(h("div", { class: "build-confirm" }, h("h3", {}, icon("bookmark"), " Save as a preset"),
+      h("p", { class: "muted", text: "Keeps every setting and add-on so you can build it again from the top of Build a lab." }),
+      h("div", { class: "field" }, h("label", { for: "preset-name", text: "Name" }), name, err),
+      h("div", { class: "cxn-actions" }, h("button", { class: "btn btn-quiet", type: "button", text: "Cancel", onclick: () => m.close() }), go)));
+    requestAnimationFrame(() => { name.focus(); name.select(); });
   }
 
   function step(n, title, ...body) {
@@ -974,6 +1064,7 @@
     } catch (e) {
       if (seq !== state.planSeq) return;
       state.planError = e.message;
+      state.confirmWhenReady = false;
     } finally {
       if (seq === state.planSeq) planEl.removeAttribute("aria-busy");
     }
@@ -1208,8 +1299,18 @@
     const blocked = missing.length || p.missing_roles.length || state.planError || !checkId();
     const build = h("button", { class: "btn btn-build btn-wide", type: "button", disabled: !!blocked, text: "Build lab" });
     build.addEventListener("click", () => openBuildConfirm(planEl));
+    const keep = h("button", { class: "btn btn-quiet btn-wide-quiet", type: "button", onclick: () => {
+      const lab = currentLab();
+      savePreset({ blueprint: B.blueprint, options: B.options, addons: B.addons, dfir_template: B.dfir_template, ram_profile: B.ram_profile },
+        B.nameTouched && B.name ? B.name : lab ? lab.title : "");
+    } }, icon("bookmark"), "Save as a preset");
     footer.append(build,
-      h("p", { class: "help", text: "You'll get a summary to review and confirm before anything is built." }));
+      h("p", { class: "help", text: "You'll get a summary to review and confirm before anything is built." }), keep);
+    if (state.confirmWhenReady) {   // a preset was picked: go straight to the summary
+      state.confirmWhenReady = false;
+      if (!blocked && !document.querySelector(".modal-backdrop")) openBuildConfirm(planEl);
+      else if (blocked) toast("It's all filled in, but it can't be built yet. The panel by the Build button says why.");
+    }
   }
 
   // ---------------------------------------------------------------- labs
@@ -1514,18 +1615,22 @@
     const toolbar = h("div", { class: "toolbar" });
     const deployBanner = h("div", {});
     const extra = h("div", {});
+    const checkPanel = h("div", { class: "panel check-panel", hidden: true });
+    const missionLine = h("div", { class: "panel mission-line", hidden: true });
+    const offBanner = h("div", { hidden: true });
+    const power = powerPanel(enc, () => draw());
     const vmsPanel = h("div", { class: "panel vm-panel" });
     const statsPanel = h("div", { class: "panel", hidden: true });
     const toolsPanel = h("div", { class: "panel" });
     const logBox = h("pre", { class: "log", tabindex: "0", "aria-label": "Build log" });
     const logDetails = h("details", { class: "panel" }, h("summary", {}, h("h3", { text: "Full build log" })), logBox);
     const errorsBox = h("pre", { class: "log", hidden: true });
-    box.replaceChildren(head, toolbar, deployBanner, extra, vmsPanel, statsPanel, toolsPanel, logDetails, errorsBox);
+    box.replaceChildren(head, offBanner, toolbar, deployBanner, extra, checkPanel, missionLine, vmsPanel, statsPanel, toolsPanel, power.el, logDetails, errorsBox);
     let lab = null;
     let toolbarFor = "";
     let statsStarted = false;
     let statsSig = null;    // skip re-rendering the live-stats panel when nothing changed
-    let headSig = null, panelsSig = null;   // same, for the header and the VM/tools panels
+    let headSig = null, checkSig = null, showPassed = false, panelsSig = null;   // same, for the header and the VM/tools panels
     let prevState = null;       // last seen lab.state, to catch the moment a build finishes
     let notifyAsked = false;    // only prompt for browser-notification permission once
     let lastLog = "";           // most recent build-log text (feeds the staged HUD)
@@ -1623,9 +1728,72 @@
 
       const deploying = lab.state === "DEPLOYING";
       // Only rebuild the buttons when the lab's state changes, so a half-confirmed click survives the refresh.
-      const signature = `${lab.state}|${lab.testing}`;
+      const signature = `${lab.state}|${lab.testing}|${lab.can_save}`;
       if (signature !== toolbarFor) { toolbarFor = signature; drawToolbar(deploying); }
       drawPanels(deploying);
+      drawCheck(deploying);
+      drawExtras(deploying);
+    };
+
+    // The lab check: one calm line when everything works, the problems spelled out
+    // when it doesn't, and the full list a click away.
+    const drawCheck = (deploying) => {
+      const { running, report, error } = lab.check;
+      checkPanel.hidden = deploying || !lab.vms.length;
+      const sig = JSON.stringify([running, report && report.ts, report && ago(report.ts), error, showPassed]);
+      if (checkPanel.hidden || sig === checkSig) return;
+      checkSig = sig;
+      const go = h("button", { class: report ? "btn btn-sm" : "btn btn-build btn-sm", type: "button", disabled: !!running, text: report ? "Check again" : "Check this lab" });
+      go.addEventListener("click", () => act(go, async () => { await api("POST", `/api/labs/${enc}/check`, {}); await draw(); }, "Starting"));
+      let tone = "", glyph = "shield", title = "Lab check", line = "Tests every machine, the domain and the security tools, and says how to fix whatever isn't working.";
+      if (report) {
+        tone = report.status === "ok" ? "ok" : report.status === "fail" ? "bad" : "warn";
+        glyph = tone === "ok" ? "check" : "warning";
+        title = report.failed ? `${plural(report.failed, "thing")} ${report.failed === 1 ? "needs" : "need"} attention` : report.unknown ? "Nothing broken that I could see" : "Everything works";
+        line = `${report.passed} of ${plural(report.total, "check")} passed${report.unknown ? `, ${report.unknown} couldn't be tested` : ""}. Checked ${ago(report.ts)}.`;
+      }
+      const item = (r) => h("li", { class: "check-item " + r.status },
+        icon(r.status === "ok" ? "check" : r.status === "fail" ? "warning" : "info"),
+        h("div", {}, h("b", { text: r.label }), h("div", { class: "muted small", text: r.detail }),
+          r.fix ? h("div", { class: "check-fix small", text: r.fix }) : null));
+      const list = (rows) => h("ul", { class: "check-list" }, rows.map(item));
+      const all = report ? report.results : [];
+      const passed = all.filter((r) => r.status === "ok"), rest = all.filter((r) => r.status !== "ok");
+      const more = passed.length ? h("details", { class: "check-more", open: showPassed }, h("summary", { text: `Show the ${passed.length} that passed` }),
+        ["Machines", "Domain", "Security tools"].map((g) => {
+          const rows = passed.filter((r) => r.group === g);
+          return rows.length ? [h("h4", { text: g }), list(rows)] : null;
+        })) : null;
+      if (more) more.addEventListener("toggle", () => { showPassed = more.open; });
+      checkPanel.replaceChildren(...[
+        h("div", { class: "check-head " + tone }, icon(glyph), h("div", { class: "check-title" }, h("h3", { text: title }), h("p", { class: "muted small", text: line })), go),
+        running ? loadingBar(running.total ? `Checking. ${running.done} of ${running.total} done.`
+          : running.again ? "Something isn't up yet. Giving it a couple more minutes, then looking again."
+            : running.auto ? "The build just finished. Letting everything settle for a minute, then checking." : "Starting the check.", true) : null,
+        error && !running ? h("div", { class: "notice bad", text: error }) : null,
+        rest.length ? list(rest) : null, more].filter(Boolean));
+    };
+
+    const drawExtras = (deploying) => {
+      const m = lab.missions;
+      missionLine.hidden = deploying || !m.total;
+      if (m.total) missionLine.replaceChildren(icon("flag"),
+        h("div", { class: "check-title" }, h("h3", { text: "Missions" }),
+          h("p", { class: "muted small", text: m.done ? `${m.done} of ${m.total} solved, ${m.score.toLocaleString()} of ${m.max.toLocaleString()} points.` : `${m.total} to play in this lab, attack and defence.` })),
+        h("a", { class: "btn btn-sm", href: `#/missions/${enc}`, text: m.done ? "Carry on" : "Play" }));
+      power.update(lab.power);
+      const next = lab.power.next;
+      offBanner.hidden = !(next && next.soon);
+      if (!offBanner.hidden && offBanner.dataset.when !== next.when) {
+        offBanner.dataset.when = next.when;
+        const keep = h("button", { class: "btn", type: "button", text: "Keep it on" });
+        keep.addEventListener("click", () => act(keep, async () => {
+          await api("POST", `/api/labs/${enc}/power`, { skip: true });
+          offBanner.hidden = true; toast("It'll stay on."); await draw();
+        }, "Saving"));
+        offBanner.replaceChildren(h("div", { class: "notice warn off-soon" }, icon("power"),
+          h("span", { text: `This lab powers off at ${next.when}. Reason: ${next.why}.` }), keep));
+      }
     };
 
     const drawToolbar = (deploying) => {
@@ -1647,9 +1815,11 @@
         const r = await api("GET", `/api/labs/${enc}/errors`);
         errorsBox.hidden = false; errorsBox.textContent = r.text;
       }, "Loading"));
+      const keep = lab.can_save ? h("button", { class: "btn btn-quiet", type: "button", text: "Save as preset",
+        title: "Keep these settings so you can build this lab again in one click", onclick: () => savePreset({ lab: id }, lab.name || id) }) : null;
       const del = h("button", { class: "btn btn-danger", type: "button", text: "Delete lab" });
       del.addEventListener("click", () => deleteForm());
-      toolbar.replaceChildren(...[powerOn, powerOff, snap, back, testing, rebuild, stop, errs, del].filter(Boolean));
+      toolbar.replaceChildren(...[powerOn, powerOff, snap, back, testing, rebuild, stop, errs, keep, del].filter(Boolean));
     };
 
     // Machines panel: one panel with a Table / Map toggle. The table re-renders each
@@ -1879,7 +2049,7 @@
         h("div", { class: "cxn-actions" },
           v.id ? h("button", { class: "btn btn-quiet", type: "button",
             title: "Open the VM's screen in the Proxmox console (you'll sign in to Proxmox once)",
-            onclick: () => window.open(`https://${location.hostname}:8006/?console=kvm&novnc=1&vmid=${v.id}&node=${encodeURIComponent(state.node || "")}&resize=scale`, "_blank", "noopener") },
+            onclick: () => { api("POST", `/api/labs/${enc}/power`, { touch: true }).catch(() => {}); window.open(`https://${location.hostname}:8006/?console=kvm&novnc=1&vmid=${v.id}&node=${encodeURIComponent(state.node || "")}&resize=scale`, "_blank", "noopener"); } },
             icon("server"), "Console") : null,
           v.can_reset ? h("button", { class: "btn btn-quiet", type: "button", disabled: !v.on,
             title: v.on ? "" : "Power the VM on first", onclick: () => { m.close(); resetForm(v); } }, icon("key"), "Reset password") : null,
@@ -1944,6 +2114,128 @@
 
     await draw();
     every(5000, () => { if (document.body.contains(box)) draw(); });
+  }
+
+  // Automatic power-off for one lab. Built once: the page polls every few seconds,
+  // and a form that redraws itself while you're using it is unusable.
+  function powerPanel(enc, changed) {
+    const daily = h("input", { type: "checkbox", id: "off-daily" });
+    const at = h("input", { type: "time", id: "off-at", value: "23:30", "aria-label": "Time to power off" });
+    const idle = h("select", { id: "off-idle" }, [[0, "Never"], [1, "1 hour"], [2, "2 hours"], [4, "4 hours"], [8, "8 hours"]]
+      .map(([v, t]) => h("option", { value: String(v), text: t })));
+    const summary = h("span", { class: "muted small" }), clock = h("p", { class: "help" }), seen = h("p", { class: "help" });
+    const skip = h("p", { class: "help", text: "Tonight's power-off is skipped. It's back to normal tomorrow." });
+    const save = h("button", { class: "btn btn-build", type: "button", text: "Save" });
+    let dirty = false;
+    const touch = () => { dirty = true; at.disabled = !daily.checked; };
+    for (const el of [daily, at, idle]) el.addEventListener("input", touch);
+    save.addEventListener("click", () => act(save, async () => {
+      if (daily.checked && !at.value) throw new Error("Pick a time first.");
+      const r = await api("POST", `/api/labs/${enc}/power`, { off_at: daily.checked ? at.value : "", idle_hours: Number(idle.value) });
+      dirty = false; toast(r.message); await changed();
+    }, "Saving"));
+    const el = h("details", { class: "panel power-panel" },
+      h("summary", {}, h("h3", { text: "Automatic power-off" }), summary),
+      h("p", { class: "muted", text: "Gives the memory back when you forget. You get 15 minutes' warning here and in your phone alerts, and nothing is deleted: press Power on to carry on where you left off." }),
+      h("div", { class: "fields" },
+        h("div", { class: "field" }, h("label", { class: "check", for: "off-daily" }, daily, h("span", { text: "Every day at" })), at, clock),
+        h("div", { class: "field" }, h("label", { for: "off-idle", text: "When nobody has used it for" }), idle, seen)),
+      skip, h("div", { class: "toolbar" }, save));
+    return { el, update(p) {
+      const parts = [p.off_at ? `daily at ${p.off_at}` : null, p.idle_hours ? `after ${plural(p.idle_hours, "idle hour")}` : null].filter(Boolean);
+      summary.textContent = parts.length ? "On: " + parts.join(", ") : "Off";
+      clock.textContent = `The server's clock says ${p.clock}${p.timezone ? ` (${p.timezone})` : ""}.`;
+      idle.disabled = !p.can_idle;
+      seen.textContent = !p.can_idle ? "Needs live monitoring. Re-run setup.sh on the node to turn it on."
+        : p.idle_hours && p.in_use ? `Counts as in use right now: ${p.in_use}.`
+          : "Counts Remote Desktop, SSH and busy machines. It can't tell when you're typing in a Console window, so press Keep it on if it warns you there.";
+      skip.hidden = !p.skipping;
+      if (!dirty) {
+        daily.checked = !!p.off_at; if (p.off_at) at.value = p.off_at;
+        at.disabled = !p.off_at; idle.value = String(p.idle_hours || 0);
+      }
+    } };
+  }
+
+  // ---------------------------------------------------------------- missions
+  async function viewMissions(selected) {
+    const body = h("div", { class: "missions" }, loadingBar("Finding your missions…", true));
+    const pick = h("div", {});
+    shell("missions", h("div", { class: "detail" },
+      h("div", { class: "field" }, h("h1", { text: "Missions" }),
+        h("p", { class: "muted", text: "Real attacks on the weaknesses built into your lab, and how to catch them. Hints cost points; wrong answers don't." })),
+      pick, body));
+    let labs;
+    try { labs = (await api("GET", "/api/missions")).labs; }
+    catch (e) { body.replaceChildren(h("div", { class: "notice bad", text: e.message })); return; }
+    if (!labs.length) {
+      body.replaceChildren(h("div", { class: "panel empty-state" }, icon("flag"), h("h2", { text: "No missions yet" }),
+        h("p", { class: "muted", text: "They come with any lab that has a domain or CALDERA in it. Build one and they'll be waiting here." }),
+        h("a", { class: "btn btn-build", href: "#/build", text: "Build a lab" })));
+      return;
+    }
+    const lab = labs.find((l) => l.id === selected) || labs[0];
+    if (labs.length > 1) {
+      pick.append(h("nav", { class: "mission-labs", "aria-label": "Lab" }, labs.map((l) => h("a", { class: "btn btn-sm" + (l === lab ? " is-on" : ""),
+        href: `#/missions/${encodeURIComponent(l.id)}`, "aria-current": l === lab ? "true" : false }, l.id, h("span", { class: "muted small", id: l === lab ? "mission-count" : null, text: `${l.done}/${l.total}` })))));
+    }
+    const url = `/api/labs/${encodeURIComponent(lab.id)}/missions`;
+    const typed = {};   // half-typed answers survive a redraw
+    const notes = {};   // what the last try said, per mission
+    let justSolved = null;
+
+    const play = (button, m, what, busy) => act(button, async () => {
+      const d = await api("POST", url, { mission: m.id, do: what, answer: typed[m.id] || "" });
+      notes[m.id] = d.correct === false ? d.note : "";
+      if (d.correct) { justSolved = m.id; const now = d.missions.find((x) => x.id === m.id); toast(`Solved. +${now.earned} points.`); }
+      draw(d);
+    }, busy);
+
+    const card = (m) => {
+      const input = m.kind === "answer" && !m.solved ? h("input", { type: "text", id: `m-${m.id}`, placeholder: m.placeholder, "aria-label": `Answer for ${m.title}`,
+        value: typed[m.id] || "", autocomplete: "off", autocapitalize: "none", spellcheck: "false", maxlength: "200" }) : null;
+      const go = h("button", { class: "btn btn-build", type: "submit", text: "Check" });
+      const form = m.solved ? null : h("form", { class: "mission-answer" + (input ? "" : " no-input"), onsubmit: (e) => {
+        e.preventDefault();
+        if (input && !input.value.trim()) { input.focus(); return; }
+        play(go, m, "answer", "Checking");
+      } }, input, go);
+      if (input) input.addEventListener("input", () => { typed[m.id] = input.value; });
+      const hint = !m.solved && m.hints_left ? h("button", { class: "btn btn-quiet btn-sm", type: "button", text: `Hint (costs ${m.hint_cost})` }) : null;
+      if (hint) hint.addEventListener("click", () => play(hint, m, "hint", "Fetching"));
+      const show = m.can_reveal ? confirmButton("Show the answer", "Sure? It scores nothing", "btn-quiet btn-sm", (b) => play(b, m, "reveal", "Fetching")) : null;
+      return h("article", { class: "panel mission" + (m.solved ? " solved" : "") + (justSolved === m.id ? " just-solved" : "") },
+        h("header", {}, m.solved ? icon(m.revealed ? "eye" : "check") : null, h("h3", { text: m.title }),
+          h("span", { class: "mission-points", text: m.solved ? `${m.earned} of ${m.points}` : `${m.worth} points` })),
+        h("p", { text: m.brief }),
+        m.hints.length ? h("ul", { class: "mission-hints" }, m.hints.map((t) => h("li", { text: t }))) : null,
+        m.solved ? h("p", { class: "mission-learn" }, m.answer ? h("code", { text: m.answer }) : null, m.learn ? h("span", { class: "muted small", text: m.learn }) : null) : null,
+        form, notes[m.id] && !m.solved ? h("p", { class: "error", role: "alert", text: notes[m.id] }) : null,
+        hint || show ? h("div", { class: "toolbar" }, hint, show) : null);
+    };
+
+    const draw = (d) => {
+      const active = document.activeElement && document.activeElement.id;
+      const count = document.getElementById("mission-count");
+      if (count) count.textContent = `${d.done}/${d.total}`;
+      const tracks = [...new Set(d.missions.map((m) => m.track))];
+      body.replaceChildren(
+        ...[!lab.ready ? h("div", { class: "notice warn", text: `${lab.id} isn't finished building, so some of this won't work yet.` }) : null,
+          d.broken.length ? h("div", { class: "notice warn" }, h("span", { text: "The last lab check found this lab's domain isn't set up properly, so some missions can't be solved yet." }),
+            h("a", { href: `#/labs/${encodeURIComponent(lab.id)}`, text: "See what to fix" })) : null,
+          h("div", { class: "panel mission-score" },
+            h("div", {}, h("div", { class: "mission-total" }, h("b", { text: d.score.toLocaleString() }), h("span", { class: "muted", text: ` of ${d.max.toLocaleString()} points` })),
+              h("div", { class: "mb-track", vars: { "--pct": `${d.max ? (d.score / d.max) * 100 : 0}%` } }, h("span", { class: "mb-fill" })),
+              h("p", { class: "muted small", text: d.done === d.total ? `Every mission in ${lab.id} solved.` : `${d.done} of ${d.total} solved in ${lab.id}` })),
+            d.board.length > 1 ? h("ol", { class: "mission-board" }, d.board.map((r) => h("li", { class: r.user === state.user ? "me" : "" },
+              h("span", { text: r.user }), h("b", { text: String(r.score) })))) : null),
+          ...tracks.map((t) => h("section", { class: "mission-track" }, h("h2", { text: t }),
+            h("div", { class: "mission-grid" }, d.missions.filter((m) => m.track === t).map(card))))].filter(Boolean));
+      justSolved = null;
+      if (active && document.getElementById(active)) document.getElementById(active).focus();
+    };
+    try { draw(await api("GET", url)); }
+    catch (e) { body.replaceChildren(h("div", { class: "notice bad", text: e.message })); }
   }
 
   // ---------------------------------------------------------------- templates
@@ -2168,9 +2460,57 @@
         scrollTable(h("thead", {}, h("tr", {}, ["Machine", "Username", "Password"].map((t) => h("th", { text: t })))),
           h("tbody", {}, creds.map(([m, u, p]) => h("tr", {}, h("td", { text: m }), h("td", { text: u }), h("td", { text: p }))))),
         h("p", { class: "help", text: "Security tool logins (Kibana, Wazuh, Velociraptor) are on each lab's page. These passwords are deliberately weak: keep labs on their private networks." })),
+      state.admin ? alertsPanel() : null,
       certPanel(),
       mcpPanel(),
     ));
+  }
+
+  // Phone alerts: off until someone chooses where they go.
+  function alertsPanel() {
+    const body = h("div", { class: "alerts" }, loadingBar("Loading…", true));
+    const panel = h("div", { class: "panel" }, h("h3", {}, icon("bell"), "Phone alerts"), body);
+    const EVENTS = [["builds", "A build finishes or fails"], ["power", "A lab is about to power off by itself"], ["health", "The server is in trouble"]];
+    const draw = (a, kind = a.kind) => {
+      const server = h("input", { type: "url", id: "al-server", value: a.server, spellcheck: "false" });
+      const topic = h("input", { type: "text", id: "al-topic", value: a.topic || a.suggest, spellcheck: "false", autocapitalize: "none", autocomplete: "off", maxlength: "64" });
+      const topicText = h("span", { class: "copyable", title: "Copy", text: topic.value, onclick: () => copy(topic.value.trim()) });
+      topic.addEventListener("input", () => { topicText.textContent = topic.value.trim(); });
+      const hook = h("input", { type: "password", id: "al-hook", placeholder: a.webhook_set ? "Saved. Paste a new one to change it." : "https://discord.com/api/webhooks/…", autocomplete: "off" });
+      const boxes = EVENTS.map(([k, t]) => [k, h("input", { type: "checkbox", id: `al-${k}`, checked: a.events[k] }), t]);
+      const mode = h("div", { class: "segmented", role: "radiogroup", "aria-label": "Where alerts go" }, [["", "Off"], ["ntfy", "ntfy app"], ["discord", "Discord"]]
+        .map(([v, t]) => h("label", {}, h("input", { type: "radio", name: "al-kind", value: v, checked: v === kind, onchange: () => draw(a, v) }), t)));
+      const save = h("button", { class: "btn btn-build", type: "button", text: "Save" });
+      save.addEventListener("click", () => act(save, async () => {
+        const r = await api("POST", "/api/alerts", { kind, server: server.value, topic: topic.value.trim(), webhook: hook.value.trim(),
+          events: Object.fromEntries(boxes.map(([k, b]) => [k, b.checked])) });
+        toast(r.message);
+        draw(await api("GET", "/api/alerts"));
+      }, "Saving"));
+      const test = a.kind && a.kind === kind ? h("button", { class: "btn", type: "button", text: "Send a test" }) : null;
+      if (test) test.addEventListener("click", () => act(test, async () => {
+        try { toast((await api("POST", "/api/alerts/test", {})).message); } finally { draw(await api("GET", "/api/alerts")); }
+      }, "Sending"));
+      const last = a.kind && a.last ? h("p", { class: a.last.error ? "error" : "help", text: a.last.error
+        ? `The last alert (${a.last.title}, ${ago(a.last.ts)}) didn't get through: ${a.last.error}.` : `Last alert sent ${ago(a.last.ts)}: ${a.last.title}.` }) : null;
+      body.replaceChildren(...[
+        h("p", { text: "Get a message when something happens, even with this page closed." }), mode,
+        kind === "ntfy" ? [h("ol", { class: "cert-steps" },
+          h("li", { text: "Install the free ntfy app from the App Store or Google Play. You don't need an account." }),
+          h("li", {}, "In the app, tap + and subscribe to this topic: ", topicText),
+          h("li", { text: "Press Save here, then Send a test." })),
+        h("div", { class: "fields" }, h("div", { class: "field" }, h("label", { for: "al-topic", text: "Topic" }), topic),
+          h("div", { class: "field" }, h("label", { for: "al-server", text: "Server" }), server)),
+        h("p", { class: "help", text: "ntfy.sh is a public service run by someone else. Each message has the lab's name, what happened and a link to this site. Anyone who knows the topic can read them, so keep it to yourself, or use your own ntfy server." })] : null,
+        kind === "discord" ? [h("p", { class: "muted", text: "In Discord, open a channel's settings, then Integrations, Webhooks, New Webhook, and copy its URL." }),
+          h("div", { class: "field" }, h("label", { for: "al-hook", text: "Webhook URL" }), hook),
+          h("p", { class: "help", text: "Each message has the lab's name, what happened and a link to this site. Everyone in that channel will see it." })] : null,
+        kind ? h("div", { class: "alert-events" }, h("span", { class: "field-label", text: "Tell me when" }),
+          boxes.map(([k, b, t]) => h("label", { class: "check", for: `al-${k}` }, b, h("span", { text: t })))) : null,
+        last, kind || a.kind ? h("div", { class: "toolbar" }, save, test) : null].flat().filter(Boolean));
+    };
+    api("GET", "/api/alerts").then((a) => draw(a), (e) => body.replaceChildren(h("div", { class: "notice bad", text: e.message })));
+    return panel;
   }
 
   function mcpPanel() {
@@ -2339,16 +2679,10 @@
   function activityPanel() {
     const body = h("div", {}, loadingBar("Loading…"));
     const panel = h("div", { class: "panel" }, h("h3", {}, icon("clock"), " Recent activity"), body);
-    const relTime = (ts) => {
-      const s = Math.max(0, Date.now() / 1000 - ts);
-      if (s < 60) return "just now";
-      if (s < 3600) return Math.floor(s / 60) + "m ago";
-      if (s < 86400) return Math.floor(s / 3600) + "h ago";
-      return Math.floor(s / 86400) + "d ago";
-    };
     const label = (a) => ({ build: "Built", power_on: "Powered on", power_off: "Powered off",
       testing_start: "Started testing", testing_stop: "Stopped testing", redeploy: "Rebuilt", abort: "Aborted build",
       snapshot_create: "Took a snapshot", snapshot_revert: "Reverted a snapshot", delete: "Deleted lab",
+      auto_power_off: "Powered off automatically", health: "Server health changed",
       reset_os_password: "Reset a password", reset_domain_password: "Reset a domain password",
       "reset:labs": "Deleted all labs", "reset:full": "Reset everything" })[a.action] || a.action;
     (async () => {
@@ -2365,7 +2699,7 @@
           h("div", { class: "activity-main" },
             h("div", {}, h("b", { text: label(a) }), a.target ? h("span", { class: "muted", text: " · " + a.target }) : null),
             a.detail ? h("div", { class: "activity-detail muted small", text: a.detail }) : null),
-          h("span", { class: "activity-when muted small", text: relTime(a.ts) })))));
+          h("span", { class: "activity-when muted small", text: ago(a.ts) })))));
     })();
     return panel;
   }
