@@ -156,14 +156,16 @@ reach the tools.
 | **Velociraptor** | Debian VM, 4 GB; the community **Artifact Exchange** is imported on deploy | Windows, Debian, Ubuntu (no Rocky client exists) | `https://10.x.50.12:8889`, `admin` / `password` |
 | **Sysmon logging** | nothing extra | Windows | Rich Windows logging, fed into whichever SIEM you add (see below) |
 | **Realistic endpoint software** | nothing extra | Windows (never the DC) | Common user apps via Chocolatey — Chrome, Firefox, 7-Zip, Notepad++, VLC, PuTTY, Adobe Reader; package list editable in the role |
-| **Branded range wallpaper** | nothing extra | Windows (DC included) | A per-range, domain-branded enterprise/cyber desktop wallpaper, generated at build time, locked for all users, and re-asserted at logon so it overrides Ludus's default BGInfo wallpaper |
 | **Lab dashboard (on endpoints)** | nothing extra | Windows (DC included) | A "Lab Dashboard" desktop shortcut + local landing page listing this range's tool URLs (CALDERA, Velociraptor, Arkime, Wazuh, GHOSTS …) and logins, so a fresh lab is navigable from inside a VM. Addresses are resolved on-box from the VM's own subnet |
 | **DFIR workstation** | Windows VM, 6 GB, your choice of version | - | RDP `10.x.50.20`, `localuser` / `password`; tools in `C:\Tools` |
 | **GHOSTS user activity** | Ubuntu 24.04 VM, 6 GB: GHOSTS server + Grafana | Windows endpoints (never the DC) | GHOSTS UI `http://10.x.50.13:8080`; Grafana `http://10.x.50.13:3000`, `admin` / `admin` |
 
-(Realistic AD users, department OUs/groups and a few deliberate misconfigurations
-are **not** add-ons — they're created automatically on every lab that has a
-domain. See *About domain users* above.)
+(Realistic AD users, department OUs/groups and the planted weaknesses are **not**
+add-ons — they're created automatically on every lab that has a domain. So is a
+**branded range wallpaper**: a per-range, domain-branded enterprise/cyber desktop,
+forced on every Windows box so each range looks distinct, locked by policy and
+re-asserted at logon so it overrides Ludus's default BGInfo wallpaper. Colours and
+strapline are editable in `homelab_wallpaper`. See *About domain users* above.)
 
 The last two are **realism** add-ons rather than tooling. **GHOSTS** drives
 simulated user behaviour (browsing, documents, email, command-line activity)
@@ -174,12 +176,7 @@ every Windows endpoint (except the DC) with Chocolatey, so machines look like re
 user workstations — realistic process telemetry for detection, and real apps for
 GHOSTS to drive. It needs a Windows endpoint, and the package list (including
 pinning an older/vulnerable version with `{name: firefox, version: "115.0"}`) is
-editable in `homelab_choco_software`'s defaults. **Branded range wallpaper** draws a
-per-range desktop wallpaper at build time with this range's domain name on it
-(enterprise/cyber style) and forces it for every user on every Windows box, so each
-range looks distinct. It's locked via policy and re-asserted by a logon task so it
-overrides Ludus's default BGInfo wallpaper (whose logon re-apply is disabled) — the
-colours and strapline are editable in `homelab_wallpaper`. GHOSTS is only offered
+editable in `homelab_choco_software`'s defaults. GHOSTS is only offered
 on labs that have a Windows endpoint. The builder greys out any add-on when the
 lab can't take it and says why.
 
@@ -417,6 +414,23 @@ each lab's difficulty. SOC Lab on its own has no domain, so no missions.
 
 The scenario is saved with the lab in encoded form, so the build log doesn't give the answers
 away. That's to avoid spoilers, not security: anyone with root on the node can decode it.
+
+**More to do with a lab, on its page and the Missions page:**
+
+- **New missions** (on the Missions page) gives a built lab a fresh puzzle - the
+  same machines and people, a new random set of weaknesses and answers - without a
+  full rebuild. It redeploys (re-runs Ansible only, no re-imaging) and resets that
+  lab's scores. Faster than building from scratch when you want to go again.
+- **Harden it** missions pair with each weakness: close it on the domain controller
+  (rotate the account, re-enable pre-auth, remove the permission, and so on) and
+  press Check - BASTION re-inspects the domain and confirms it's gone. A weakness
+  you've closed is no longer flagged by the lab check.
+- A **Debrief** on the Missions page lays out the whole attack path the lab
+  contains, how each step shows up in the logs, and how it's closed - techniques,
+  not answers, so it's safe to read any time.
+- A **clean snapshot** is taken automatically when a freshly-built lab passes its
+  check, so there's always a known-good point under **Roll back** to return to
+  after a drill breaks something.
 
 The lab check verifies each planted weakness independently, so if the domain controller
 didn't take one you'll see exactly which on the lab's page.

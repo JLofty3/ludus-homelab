@@ -2205,6 +2205,30 @@
     } };
   }
 
+  // A fresh set of missions on a lab that's already built: same machines, new
+  // weaknesses and answers. It redeploys (re-runs Ansible only) and wipes this lab's
+  // scores, so it's a confirm-first action.
+  function reshuffleButton(labId) {
+    return confirmButton("New missions", "Sure? Scores reset", "btn btn-sm", (b) => act(b, async () => {
+      const r = await api("POST", `/api/labs/${encodeURIComponent(labId)}/reshuffle`, {});
+      toast(r.message);
+      location.hash = `#/labs/${encodeURIComponent(labId)}`;   // watch it redeploy
+    }, "Shuffling"));
+  }
+
+  // The debrief: the whole attack path the lab contains, how each step is spotted and
+  // how it's closed. Safe to read any time - it names techniques, not answers.
+  function debriefPanel(steps) {
+    return h("details", { class: "panel debrief" },
+      h("summary", {}, icon("info"), h("h3", { text: "Debrief - the attack path in this lab" })),
+      h("p", { class: "muted", text: "What's been built into this domain, how each shows up in the logs, and how you'd close it. No spoilers - the specific accounts and answers aren't here." }),
+      h("ol", { class: "debrief-list" }, steps.map((d) => h("li", {},
+        h("div", { class: "debrief-head" }, h("b", { text: d.title }), h("span", { class: "muted small", text: d.attack })),
+        h("p", { text: d.what }),
+        h("div", { class: "debrief-row" }, h("span", { class: "debrief-k", text: "Spot it" }), h("span", { text: d.detect })),
+        h("div", { class: "debrief-row" }, h("span", { class: "debrief-k", text: "Close it" }), h("span", { text: d.fix }))))));
+  }
+
   // ---------------------------------------------------------------- missions
   async function viewMissions(selected) {
     const body = h("div", { class: "missions" }, loadingBar("Finding your missions…", true));
@@ -2280,9 +2304,11 @@
               h("div", { class: "mb-track", vars: { "--pct": `${d.max ? (d.score / d.max) * 100 : 0}%` } }, h("span", { class: "mb-fill" })),
               h("p", { class: "muted small", text: d.done === d.total ? `Every mission in ${lab.id} solved.` : `${d.done} of ${d.total} solved in ${lab.id}` })),
             d.board.length > 1 ? h("ol", { class: "mission-board" }, d.board.map((r) => h("li", { class: r.user === state.user ? "me" : "" },
-              h("span", { text: r.user }), h("b", { text: String(r.score) })))) : null),
+              h("span", { text: r.user }), h("b", { text: String(r.score) })))) : null,
+            h("div", { class: "mission-actions" }, reshuffleButton(lab.id))),
           ...tracks.map((t) => h("section", { class: "mission-track" }, h("h2", { text: t }),
-            h("div", { class: "mission-grid" }, d.missions.filter((m) => m.track === t).map(card))))].filter(Boolean));
+            h("div", { class: "mission-grid" }, d.missions.filter((m) => m.track === t).map(card)))),
+          d.debrief && d.debrief.length ? debriefPanel(d.debrief) : null].filter(Boolean));
       justSolved = null;
       if (active && document.getElementById(active)) document.getElementById(active).focus();
     };
@@ -2734,7 +2760,7 @@
     const label = (a) => ({ build: "Built", power_on: "Powered on", power_off: "Powered off",
       testing_start: "Started testing", testing_stop: "Stopped testing", redeploy: "Rebuilt", abort: "Aborted build",
       snapshot_create: "Took a snapshot", snapshot_revert: "Reverted a snapshot", delete: "Deleted lab",
-      auto_power_off: "Powered off automatically", health: "Server health changed",
+      auto_power_off: "Powered off automatically", health: "Server health changed", reshuffle: "Shuffled in new missions",
       reset_os_password: "Reset a password", reset_domain_password: "Reset a domain password",
       "reset:labs": "Deleted all labs", "reset:full": "Reset everything" })[a.action] || a.action;
     (async () => {

@@ -104,16 +104,24 @@ def _round10(n):
 # --------------------------------------------------------------------------
 # Generating a scenario
 # --------------------------------------------------------------------------
-def build_scenario(seed, difficulty, groups=None):
-    """A full, concrete scenario from a seed and difficulty. Deterministic."""
+def build_scenario(seed, difficulty, groups=None, users=None):
+    """A full, concrete scenario from a seed and difficulty. Deterministic.
+
+    Pass `users` (and their `groups`) to keep the same cast but re-draw the
+    weaknesses - that's a reshuffle: a new puzzle on a lab that's already built,
+    without re-creating everyone."""
     difficulty = valid_difficulty(difficulty)
     rnd = random.Random(f"{seed}:{difficulty}")
     conf = DIFFICULTY[difficulty]
     groups = list(groups) if groups else DEPARTMENTS[:5]
 
-    # People: a random headcount, spread round-robin across the departments.
-    count = rnd.randint(24, 42)
-    users = _people(rnd, count, groups)
+    # People: keep the existing cast on a reshuffle, else a random headcount spread
+    # round-robin across the departments.
+    if users:
+        users = [{"sam": u["sam"], "name": u["name"], "given": u.get("given", ""),
+                  "surname": u.get("surname", ""), "dept": u["dept"]} for u in users]
+    else:
+        users = _people(rnd, rnd.randint(24, 42), groups)
     people_sams = [u["sam"] for u in users]
 
     # "Count the crowd" targets one real department, so the answer varies per lab.
@@ -189,6 +197,13 @@ def _people(rnd, count, groups):
         out.append({"sam": sam, "name": f"{f} {s}", "given": f, "surname": s, "dept": groups[i % len(groups)]})
         i += 1
     return out
+
+
+def reshuffle(scenario, seed):
+    """A fresh puzzle for a lab that's already built: the same people and departments,
+    new weaknesses, targets, passwords and headcount question."""
+    return build_scenario(seed, scenario.get("difficulty"), groups=scenario.get("groups"),
+                          users=scenario.get("users"))
 
 
 def legacy_scenario(count=25, password="Password123!", groups=None, vulns=True):
@@ -405,6 +420,13 @@ def build_missions(scenario, can_look_inside=True, caldera=False, siem=None):
              "'An attempt was made to reset an account's password.'"],
             ["4724"], placeholder="Event ID", learn="Event 4724")
 
+    # --- Harden it: close each weakness you found; BASTION re-checks the domain.
+    # Only when we can look inside (needs live monitoring), same as "Prove it".
+    if can_look_inside:
+        for t, (title, full, short, hints, learn) in HARDEN.items():
+            if t in by_type:
+                add("fix-" + t, "Harden it", title, 120, full, short, hints, live="fixed:" + t, learn=learn)
+
     # --- Emulate an attacker (needs CALDERA) ---
     if caldera:
         add("operation", "Emulate an attacker", "Run an attack", 100,
@@ -426,6 +448,80 @@ def build_missions(scenario, can_look_inside=True, caldera=False, siem=None):
 # --------------------------------------------------------------------------
 # Small helpers the role and the probe share
 # --------------------------------------------------------------------------
+# For each weakness, how to close it (the "Harden it" missions). Solved when the lab
+# check can no longer find it.
+HARDEN = {
+    "kerberoast": ("Close the Kerberoasting hole",
+        "Take the exposure off that service account: give it a long random (or group-managed) password, or remove the SPN if nothing needs it. Then press Check.",
+        "Remove the kerberoastable exposure (strong/gMSA password, or drop the SPN), then Check.",
+        ["A gMSA, or a 25+ character random password, makes the ticket uncrackable.",
+         "Nothing using the account? setspn -D <spn> <account> removes the service name."], "Kerberoasting mitigation"),
+    "asrep": ("Turn pre-authentication back on",
+        "Re-enable Kerberos pre-authentication on that account so it can't be AS-REP roasted, then press Check.",
+        "Re-enable Kerberos pre-authentication on that account, then Check.",
+        ["It's the same checkbox, cleared: 'Do not require Kerberos preauthentication'.",
+         "Set-ADAccountControl -Identity <user> -DoesNotRequirePreAuth $false"], "AS-REP roasting mitigation"),
+    "genericall": ("Take back the permission",
+        "Remove the full-control (GenericAll) right that ordinary user has over the service account, then press Check.",
+        "Remove the GenericAll right from that user, then Check.",
+        ["It's on the Security tab of the account object (Advanced Features on).",
+         "Or dsacls, or Set-Acl after removing the matching access rule."], "Least privilege on AD objects"),
+    "desc_password": ("Clear the leaked password",
+        "Empty that account's description so the password isn't sitting in the clear, then press Check. (Rotate it for real, too.)",
+        "Clear the description that holds a password, then Check.",
+        ["Set-ADUser -Identity <user> -Clear Description"], "Keep secrets out of AD attributes"),
+    "priv_group": ("Get them out of the group",
+        "Remove that ordinary user from the privileged group they don't need, then press Check.",
+        "Remove the user from the sensitive group, then Check.",
+        ["Remove-ADGroupMember -Identity <group> -Members <user>"], "Tiering and group hygiene"),
+    "unconstrained": ("Switch delegation off",
+        "Clear 'trusted for delegation' on that account, then press Check. Normal accounts never need it.",
+        "Turn off unconstrained delegation on that account, then Check.",
+        ["Set-ADAccountControl -Identity <user> -TrustedForDelegation $false"], "Delegation hardening"),
+    "dcsync": ("Revoke the replication rights",
+        "Remove that user's directory-replication (DCSync) rights on the domain, then press Check.",
+        "Revoke the DCSync (replication) rights from that user, then Check.",
+        ["Remove their GetChanges / GetChangesAll ACEs from the domain head's ACL."], "DCSync mitigation"),
+    "nested_admins": ("Break the hidden path",
+        "Remove the nested group from Domain Admins (or the user from that group) so the hidden path to admin is gone, then press Check.",
+        "Break the nested path to Domain Admins, then Check.",
+        ["Remove-ADGroupMember -Identity 'Domain Admins' -Members <group>"], "Audit nested privileged groups"),
+}
+
+# The debrief: the whole attack path a lab contains, for the review page. Describes the
+# kind of weakness, what it leaves in the logs, and how it's fixed - never the account or
+# the answer, so it's safe to show any time.
+DEBRIEF = {
+    "kerberoast": ("Kerberoasting", "A service account's password was crackable from any domain login.",
+        "Event 4769 (a service ticket requested), especially with RC4 (0x17) encryption.", "Use a gMSA or a long random password; alert on RC4 4769s.", "T1558.003"),
+    "asrep": ("AS-REP roasting", "An account had Kerberos pre-authentication disabled, so a crackable hash was free to grab.",
+        "Event 4768 with pre-authentication type 0.", "Re-enable pre-authentication; alert on type-0 4768s.", "T1558.004"),
+    "genericall": ("Abusing an ACL", "An ordinary user had full control (GenericAll) over another account.",
+        "Event 4738/5136 (account or directory-object change) and 4724 if a password was reset.", "Remove the right; review who has control over privileged objects.", "T1098"),
+    "desc_password": ("Credentials in the directory", "A password was left in an account's description, readable by anyone.",
+        "Little or nothing - reading an attribute is normal LDAP traffic.", "Keep secrets out of AD fields; rotate anything exposed.", "T1552"),
+    "priv_group": ("A user in a privileged group", "An ordinary account was a member of a group as powerful as admin.",
+        "Event 4728/4732 when the member was added.", "Remove them; tier your admin groups.", "T1078"),
+    "unconstrained": ("Delegation abuse", "An account was trusted for delegation, a path to impersonating admins.",
+        "Event 4738 when the flag was set; unusual TGS requests at exploit time.", "Turn delegation off; use constrained/RBCD only where needed.", "T1558"),
+    "dcsync": ("DCSync", "A non-admin could replicate the directory and pull every password hash.",
+        "Event 4662 with the replication GUIDs on the domain object.", "Revoke the rights; alert on 4662 for GetChanges.", "T1003.006"),
+    "nested_admins": ("Nested admin path", "A user reached Domain Admins through a chain of nested groups.",
+        "Event 4728/4732 on the nesting; hard to spot once in place.", "Audit nested membership of privileged groups regularly.", "T1078.002"),
+}
+
+
+def debrief(scenario):
+    """The attack path for the review page: each weakness, how it's spotted, how it's
+    fixed. Safe to show any time - it names techniques, not accounts or answers."""
+    steps = []
+    for w in scenario.get("weaknesses") or []:
+        d = DEBRIEF.get(w["type"])
+        if d:
+            steps.append({"title": d[0], "what": d[1], "detect": d[2], "fix": d[3], "attack": d[4]})
+    return steps
+
+
 def weakness_labels(scenario):
     """Human names for the planted weaknesses, by type - for the lab check. These
     name the *kind* of weakness, never the account or answer, so nothing is spoiled."""

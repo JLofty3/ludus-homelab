@@ -20,7 +20,7 @@ import labscenario
 
 import yaml
 
-VERSION = "1.44.2"
+VERSION = "1.45.0"
 LUDUS = os.environ.get("LUDUS_BIN", "ludus")
 KEY_FILES = [p for p in (os.environ.get("LAB_KEY_FILE"), "/root/.config/ludus-lab/env", "/etc/ludus-lab/env") if p]
 DEFAULT_ROUTER_TEMPLATE = "debian-13-x64-server-template"
@@ -1481,10 +1481,6 @@ ADDONS = [
                "Reader) on every Windows endpoint except the DC, with Chocolatey, so machines look "
                "like real user workstations - realistic process telemetry for detection and real apps "
                "for GHOSTS to drive. No server VM. The package list is editable in the role."},
-    {"key": "wallpaper", "title": "Branded range wallpaper", "ram": 0, "requires_windows": True,
-     "detail": "Generates a per-range, domain-branded desktop wallpaper (enterprise/cyber style) on "
-               "every Windows endpoint and forces it for all users, so each range looks distinct. The "
-               "domain name is baked in at build time; colours and strapline are editable in the role."},
     {"key": "dashboard", "title": "Lab dashboard (on endpoints)", "ram": 0, "requires_windows": True,
      "detail": "Drops a 'Lab Dashboard' desktop shortcut and a local landing page on every Windows endpoint, "
                "listing this range's tool URLs (CALDERA, Velociraptor, Arkime, Wazuh, GHOSTS ...) and their "
@@ -1690,16 +1686,6 @@ def apply_addons(cfg, keys, dfir_template=None):
             if os_family(vm.get("template")) == "windows" and not is_dc(vm):
                 add_role(vm, "homelab.homelab_choco_software")
 
-    if "wallpaper" in keys:
-        # A per-range branded wallpaper on every Windows box (the DC included, so the
-        # whole range looks consistent). Pass this range's domain so the image shows
-        # its name; the role self-detects on-box when it's left empty.
-        dom = next((v["domain"]["fqdn"] for v in vms(cfg)
-                    if isinstance(v.get("domain"), dict) and v["domain"].get("fqdn")), "")
-        for vm in endpoints:
-            if os_family(vm.get("template")) == "windows":
-                add_role(vm, "homelab.homelab_wallpaper", role_vars={"homelab_wallpaper_domain": dom})
-
     if "ghosts" in keys and windows_endpoints(cfg):
         server = tool_server("ghosts", "ubuntu-24.04-x64-server-template", vlan, 13, 6, 4,
                              "homelab.ludus_ghosts_server", {})
@@ -1824,6 +1810,17 @@ def applied_base(blueprint_id, base_cfg, options):
     return cfg
 
 
+def brand_windows(cfg):
+    """A per-range, domain-branded desktop wallpaper on every Windows box, always. It
+    makes each range look distinct at a glance; it used to be an opt-in add-on, but
+    there was never a reason to build a lab without it. The domain name is baked in so
+    the image shows it; the role self-detects on-box when it's left empty."""
+    dom = next((v["domain"]["fqdn"] for v in vms(cfg)
+                if isinstance(v.get("domain"), dict) and v["domain"].get("fqdn")), "")
+    for vm in windows_endpoints(cfg):
+        add_role(vm, "homelab.homelab_wallpaper", role_vars={"homelab_wallpaper_domain": dom})
+
+
 def populate_domains(cfg, difficulty=None):
     """Every domain gets a realistic population automatically - Ludus itself only
     creates a Domain Admin, which is an unrealistic, empty domain with nothing to
@@ -1864,6 +1861,7 @@ def build_lab_config(blueprint_id, base_cfg, options, addons=(), dfir_template=N
         lab["apply"](cfg, options)
     titles, notes, tools_vlan = apply_addons(cfg, addons, dfir_template)
     populate_domains(cfg, difficulty)   # realistic AD on every DC, automatically
+    brand_windows(cfg)                  # branded wallpaper on every Windows box, automatically
     standard, lean = ram_profiles(cfg)
     if ram_profile == "lean" and lean is not None:
         apply_ram_profile(cfg, "lean")

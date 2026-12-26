@@ -23,12 +23,14 @@
     parameters:
       # Stored encoded so the build log doesn't print the mission answers (v1.44.0/1: plain).
       ScenarioJson: "{{ ad_users_scenario if ad_users_scenario is string else (ad_users_scenario | to_json) }}"
+      # On a reshuffle, the weaknesses from the previous puzzle to undo before planting.
+      RetireJson: "{{ ad_users_retire | default('', true) if (ad_users_retire | default('', true)) is string else (ad_users_retire | to_json) }}"
       Count: "{{ ad_users_count | default(25) | int }}"
       Password: "{{ ad_users_password | default('Password123!') }}"
       GroupsJson: "{{ ad_users_groups | default(['IT','HR','Finance','Sales','Operations']) | to_json }}"
       Vulns: "{{ ad_users_vulns | default(true) | bool }}"
     script: |
-      param([string]$ScenarioJson, [int]$Count, [string]$Password, [string]$GroupsJson, [bool]$Vulns)
+      param([string]$ScenarioJson, [string]$RetireJson, [int]$Count, [string]$Password, [string]$GroupsJson, [bool]$Vulns)
       $ErrorActionPreference = 'Stop'
       $problems = @()
       $planted  = @()
@@ -43,7 +45,9 @@
           $s = ConvertFrom-Json $text
         } catch { throw "The saved scenario couldn't be read: $_" }
       }
-      if (-not $s -or -not $s.weaknesses) {
+      # A real scenario always has a cast; keyed off `users`, not `weaknesses`, because a
+      # reshuffled lab can legitimately have an empty weakness list for a moment.
+      if (-not $s -or -not ($s.PSObject.Properties.Name -contains 'users')) {
         $first = 'James','Mary','Robert','Patricia','John','Jennifer','Michael','Linda','David',
                  'Elizabeth','William','Barbara','Richard','Susan','Joseph','Jessica','Thomas',
                  'Karen','Charles','Nancy','Daniel','Lisa','Matthew','Betty','Anthony','Sandra'
@@ -128,6 +132,38 @@
           $present++
           if ($u.dept -and $deptOU[$u.dept]) { Add-ADGroupMember -Identity $u.dept -Members $u.sam }
         } catch { $problems += "user $($u.sam): $_" }
+      }
+
+      # --- undo the previous puzzle's weaknesses (a reshuffle) --------------------
+      # The people stay; only the weaknesses change. Service accounts are disposable,
+      # so they're deleted; flags, memberships and the DCSync ACEs are reversed.
+      $retire = $null
+      if ($RetireJson) {
+        try {
+          $rtext = if ($RetireJson[0] -eq '{') { $RetireJson } else { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($RetireJson)) }
+          $retire = ConvertFrom-Json $rtext
+        } catch { $problems += "retire: couldn't read the previous scenario: $_" }
+      }
+      function Remove-User($sam) { if (Get-ADUser -Filter "SamAccountName -eq '$sam'") { Remove-ADUser -Identity $sam -Confirm:$false } }
+      foreach ($w in @($retire.weaknesses)) {
+        try {
+          switch ($w.type) {
+            'kerberoast'    { Remove-User $w.account }
+            'desc_password' { Remove-User $w.account }
+            'unconstrained' { Remove-User $w.account }
+            'asrep'         { Set-ADAccountControl -Identity $w.who -DoesNotRequirePreAuth $false }
+            'priv_group'    { Remove-ADGroupMember -Identity $w.group -Members $w.who -Confirm:$false }
+            'dcsync'        { $acl = Get-Acl ("AD:\$root"); $acl.PurgeAccessRules((Get-ADUser -Identity $w.who).SID); Set-Acl -Path "AD:\$root" -AclObject $acl }
+            'nested_admins' {
+              if (Get-ADGroup -Filter "Name -eq '$($w.group)'") {
+                Remove-ADGroupMember -Identity 'Domain Admins' -Members $w.group -Confirm:$false
+                Remove-ADGroup -Identity $w.group -Confirm:$false
+              }
+            }
+          }
+          # genericall's target is a service account that was just deleted, which takes
+          # its ACL with it, so there's nothing extra to undo.
+        } catch { $problems += "retire $($w.type): $_" }
       }
 
       # --- the planted weaknesses -------------------------------------------------

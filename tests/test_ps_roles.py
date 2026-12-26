@@ -52,23 +52,31 @@ def scripts():
     return out
 
 
-def populate(scenario=None, count=25, password="Password123!", depts=DEPTS, vulns=True, runs=1, not_ready=0, then=()):
-    """Run the role's planting script against the fake AD. Pass a scenario, or leave
-    it out to exercise the legacy path from the old count/password/groups/vulns vars."""
+def populate(scenario=None, count=25, password="Password123!", depts=DEPTS, vulns=True, runs=1, not_ready=0, then=(), reshuffle_to=None):
+    """Run the role's planting script against the fake AD. Pass a scenario, or leave it
+    out for the legacy path. reshuffle_to runs the role a second time with that scenario
+    and the first one set to retire, so the cleanup path is exercised."""
     script = yaml.safe_load(read(AD))[0]["ansible.windows.win_powershell"]["script"]
-    params = {"ScenarioJson": scn.pack(scenario) if scenario else "",
-              "Count": count, "Password": password, "GroupsJson": json.dumps(depts), "Vulns": vulns}
+
+    def params(sc, retire=None):
+        return {"ScenarioJson": scn.pack(sc) if sc else "", "RetireJson": scn.pack(retire) if retire else "",
+                "Count": count, "Password": password, "GroupsJson": json.dumps(depts), "Vulns": vulns}
     with tempfile.TemporaryDirectory() as d:
         with open(d + "/s.ps1", "w") as fh:
             fh.write(script)
         with open(d + "/p.json", "w") as fh:
-            json.dump(params, fh)
+            json.dump(params(scenario), fh)
+        p2 = ""
+        if reshuffle_to is not None:
+            p2 = d + "/p2.json"
+            with open(p2, "w") as fh:
+                json.dump(params(reshuffle_to, retire=scenario), fh)
         for i, text in enumerate(then):
             with open(f"{d}/then{i}.ps1", "w") as fh:
                 fh.write(text)
         r = subprocess.run(["pwsh", "-NoLogo", "-NoProfile", "-File", os.path.join(ROOT, "tests/fake_ad.ps1"),
                             d + "/s.ps1", d + "/p.json", str(runs), str(not_ready),
-                            ";".join(f"{d}/then{i}.ps1" for i in range(len(then)))],
+                            ";".join(f"{d}/then{i}.ps1" for i in range(len(then))), p2],
                            capture_output=True, text=True, env=ENV, timeout=180)
     if not r.stdout.strip():
         raise AssertionError("fake AD produced nothing: " + r.stderr[-800:])
@@ -89,12 +97,13 @@ class Traps(unittest.TestCase):
             self.assertNotRegex(code, r'"[^"\n]*\$(?!env:|script:|global:|using:)\w+:\w', f'{name}: "$var:x" needs "${{var}}:x"')
 
 
-def expert_scenario(seed=5):
+def expert_scenario(seed=5, base=None):
     """A single, self-consistent scenario that carries every weakness type, so one
     planting run exercises them all. Any type the random draw missed is added using
     this scenario's own users and its own kerberoast account, so every reference
-    resolves (no dangling who/over)."""
-    s = scn.build_scenario(seed, "expert")
+    resolves (no dangling who/over). Pass `base` to keep an existing cast (a reshuffle)."""
+    s = scn.reshuffle(base, seed) if base else scn.build_scenario(seed, "expert")
+    s = {**s, "difficulty": "expert"}
     have = {w["type"]: w for w in s["weaknesses"]}
     kerb = next(w["account"] for w in s["weaknesses"] if w["type"] == "kerberoast")
     used = {w.get("who") for w in s["weaknesses"]}
@@ -153,6 +162,32 @@ class PlantScenario(unittest.TestCase):
         s = scn.build_scenario(3, "easy")
         self.assertEqual(populate(s, not_ready=5)["result"]["present"], len(s["users"]))
         self.assertIn("didn't respond", populate(s, not_ready=99)["error"])
+
+
+@unittest.skipUnless(shutil.which("pwsh"), "pwsh not installed")
+class Reshuffle(unittest.TestCase):
+    """A reshuffle: the same people stay, the old weaknesses are removed and a new set
+    planted. The lab check for the old set must then find nothing."""
+
+    def test_retire_removes_every_old_weakness(self):
+        # Reshuffle to a set with no weaknesses, so nothing new masks a failed removal:
+        # every one of the old weaknesses must then be gone, and the people untouched.
+        a = expert_scenario(11)
+        empty = {**scn.reshuffle(a, 1), "weaknesses": []}
+        o = populate(a, reshuffle_to=empty, then=[ops.domain_probe(a)])
+        self.assertEqual(o["result"]["problems"], [], o["result"]["problems"])
+        self.assertEqual(sorted(u["sam"] for u in a["users"]),
+                         sorted(u["SamAccountName"] for u in o["users"] if u.get("Department")))
+        seen = ops.last_json(o["then"][0])
+        self.assertFalse(any(seen["weak"].values()), seen["weak"])
+
+    def test_new_weaknesses_plant_after_a_reshuffle(self):
+        a = expert_scenario(11)
+        b = expert_scenario(12, base=a)   # same people, a fresh full set of weaknesses
+        self.assertEqual([u["sam"] for u in a["users"]], [u["sam"] for u in b["users"]])
+        o = populate(a, reshuffle_to=b, then=[ops.domain_probe(b)])
+        self.assertEqual(o["result"]["problems"], [], o["result"]["problems"])
+        self.assertTrue(all(ops.last_json(o["then"][0])["weak"].values()))
 
 
 @unittest.skipUnless(shutil.which("pwsh"), "pwsh not installed")

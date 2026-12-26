@@ -230,7 +230,7 @@ class Missions(unittest.TestCase):
                          (ops.AD_COUNT, ops.AD_PASSWORD, ops.AD_GROUPS, True))
 
     def test_only_offered_when_the_lab_supports_them(self):
-        self.assertEqual(len(self.missions), 12)
+        self.assertEqual(len(self.missions), 15)   # 12 + 3 Harden missions (easy: kerberoast, asrep, genericall)
         no_red = [m["id"] for m in ops.missions_for(config("ad-basic", addons=()))]
         self.assertNotIn("operation", no_red)
         self.assertIn("crack", no_red)
@@ -523,6 +523,29 @@ class ServerCheck(ServerCase):
         self.assertEqual(len(self.alerts), 1, "announced twice")
         self.assertNotIn("check_due", self.entry())
 
+    def test_a_clean_build_is_snapshotted_once(self):
+        self.range["rangeState"] = "DEPLOYING"
+        server.watch_once()
+        self.range["rangeState"] = "SUCCESS"
+        server.watch_once()
+        self.wait_for(lambda: any(r[:2] == ["snapshots", "create"] for r in self.ran), "the snapshot")
+        snap = next(r for r in self.ran if r[:2] == ["snapshots", "create"])
+        self.assertEqual(snap[2], server.CLEAN_SNAPSHOT)
+        self.assertTrue(self.entry().get("clean_snapshot"))
+        server.watch_once()
+        time.sleep(0.1)
+        self.assertEqual(sum(r[:2] == ["snapshots", "create"] for r in self.ran), 1, "snapshotted twice")
+
+    def test_a_build_with_problems_is_not_snapshotted(self):
+        self.probe.people = 0
+        self.range["rangeState"] = "DEPLOYING"
+        server.watch_once()
+        self.range["rangeState"] = "SUCCESS"
+        server.watch_once()
+        self.wait_for(lambda: self.alerts, "the alert")
+        time.sleep(0.1)
+        self.assertEqual([r for r in self.ran if r[:2] == ["snapshots", "create"]], [])
+
     def test_problems_are_named_after_retrying(self):
         self.probe.people = 0
         server.LABS.update(lambda d: d.update({LAB: {"state": "DEPLOYING"}}))
@@ -608,7 +631,60 @@ class ServerMissions(ServerCase):
             self.assertTrue(self.play("name-it", "answer", "t1082")["correct"])
 
     def test_overview(self):
-        self.assertEqual(server.missions_overview("me")["labs"][0]["total"], 12)
+        self.assertEqual(server.missions_overview("me")["labs"][0]["total"], 15)
+
+    def test_harden_mission_needs_the_weakness_actually_gone(self):
+        out = self.play("fix-asrep", "answer")       # still there in the (healthy) lab
+        self.assertFalse(out["correct"])
+        self.assertNotIn("asrep", (self.entry().get("remediated") or {}))
+        self.probe.weak["asrep"] = False             # the player closed it
+        out = self.play("fix-asrep", "answer")
+        self.assertTrue(out["correct"])
+        self.assertIn("asrep", self.entry().get("remediated") or {})
+
+    def test_a_closed_weakness_is_not_flagged_by_the_check(self):
+        self.probe.weak["asrep"] = False
+        report = server.run_lab_check(LAB)           # not remediated yet: the check minds
+        planted = next(r for r in report["results"] if r["label"] == "Planted weaknesses")
+        self.assertEqual(planted["status"], "fail")
+        self.play("fix-asrep", "answer")             # close it for real
+        report = server.run_lab_check(LAB)
+        planted = next(r for r in report["results"] if r["label"] == "Planted weaknesses")
+        self.assertEqual(planted["status"], "ok")
+
+    def test_debrief_lists_the_path_without_leaking_answers(self):
+        info = server.missions_info(LAB, "me")
+        self.assertEqual([d["title"] for d in info["debrief"]][:1], ["Kerberoasting"])
+        text = json.dumps(info["debrief"]).lower()
+        for w in self.probe.scenario["weaknesses"]:
+            for key in ("account", "who", "password"):
+                if len(str(w.get(key, ""))) > 3:
+                    self.assertNotIn(str(w[key]).lower(), text)
+
+
+class ServerReshuffle(ServerCase):
+    def test_shuffles_in_a_new_puzzle_and_wipes_scores(self):
+        before = self.cfg["ludus"][0]["role_vars"]["ad_users_scenario"] if False else None
+        dc = next(v for v in core.vms(self.cfg) if core.is_dc(v))
+        old = dc["role_vars"]["ad_users_scenario"]
+        server.LABS.update(lambda d: d.update({LAB: {"state": "SUCCESS", "missions": {"me": {"crack": {"done": 1, "points": 200}}},
+                                                     "remediated": {"asrep": 1}}}))
+        with mock.patch.object(core, "save_config", return_value="/tmp/x.yml"):
+            out = server.reshuffle_lab(LAB, "me")
+        self.assertIn("redeploy", out["message"].lower())
+        self.assertNotEqual(dc["role_vars"]["ad_users_scenario"], old)       # a new scenario
+        self.assertEqual(dc["role_vars"]["ad_users_retire"], old)            # old one handed to the role to undo
+        self.assertEqual(ops.scn.unpack(dc["role_vars"]["ad_users_scenario"])["users"],
+                         ops.scn.unpack(old)["users"])                       # same cast
+        self.assertTrue(any(r[:2] == ["range", "deploy"] for r in self.ran))
+        self.assertEqual(self.entry().get("missions"), None)                 # scores wiped
+        self.assertEqual(self.entry().get("remediated"), None)
+        self.assertEqual(self.entry()["state"], "DEPLOYING")
+
+    def test_refuses_a_lab_with_no_domain(self):
+        with mock.patch.object(server, "_lab_config", return_value={"ludus": []}):
+            with self.assertRaises(server.ApiError):
+                server.reshuffle_lab(LAB, "me")
 
 
 class ServerPower(ServerCase):

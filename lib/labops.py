@@ -295,8 +295,10 @@ def check_machine(lab_id, live, vm, probe):
     return results
 
 
-def check_domain(scenario, live, probe):
-    """Is the domain filled in, and did every planted weakness really take?"""
+def check_domain(scenario, live, probe, remediated=()):
+    """Is the domain filled in, and did every planted weakness really take? A weakness
+    the player has closed (a solved Harden mission) is no longer expected, so it's left
+    out rather than flagged as missing."""
     if not live or not live.get("on"):
         return []   # already reported as a machine that's off
     want = min(len(scenario.get("users") or []), 676) or 1
@@ -315,7 +317,7 @@ def check_domain(scenario, live, probe):
                        f"{people} of {want} people in {depts} of {len(groups)} departments", "" if done else REBUILD)]
     # Name the *kinds* of weakness that didn't take, never the account or the answer.
     got = seen.get("weak") or {}
-    labels = scn.weakness_labels(scenario)
+    labels = [(t, name) for t, name in scn.weakness_labels(scenario) if t not in set(remediated)]
     if labels:
         missing = [name for t, name in labels if not got.get(t)]
         results.append(_result("Domain", "Planted weaknesses",
@@ -402,7 +404,7 @@ def check_feeds(cfg, tools, live_by_role, probe):
 ORDER = {"Machines": 0, "Domain": 1, "Security tools": 2}
 
 
-def run_check(lab_id, lab, cfg, probe, progress=lambda done, total: None):
+def run_check(lab_id, lab, cfg, probe, progress=lambda done, total: None, remediated=()):
     """Run every check for a lab and return the list, problems first in each group."""
     entries = {str(v.get("vm_name", "")).replace("{{ range_id }}", lab_id): v for v in core.vms(cfg)}
     live = {m["name"]: m for m in lab["vms"] if not m.get("router")}
@@ -418,7 +420,7 @@ def run_check(lab_id, lab, cfg, probe, progress=lambda done, total: None):
     dom = scenario_for(cfg)
     if dom:
         dc = live.get(str(dom[0].get("vm_name", "")).replace("{{ range_id }}", lab_id))
-        jobs.append(lambda: check_domain(dom[1], dc, probe))
+        jobs.append(lambda: check_domain(dom[1], dc, probe, remediated))
     for tool in lab["tools"]:
         jobs.append(lambda t=tool: [check_tool(t, probe)])
     by_role = {str(r).split(".")[-1]: live[n] for n, v in entries.items() if n in live for r in core.role_names(v)}

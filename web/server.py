@@ -1405,7 +1405,8 @@ def run_lab_check(lab_id):
             if lab_id in _CHECKS:
                 _CHECKS[lab_id].update(done=done, total=total)
 
-    results = ops.run_check(lab_id, lab, _lab_config(lab_id), PROBE, progress)
+    remediated = list((LABS.read().get(lab_id) or {}).get("remediated") or {})
+    results = ops.run_check(lab_id, lab, _lab_config(lab_id), PROBE, progress, remediated=remediated)
     report = ops.summarise(results, time.time(), time.time() - started)
     LABS.update(lambda d: _lab_entry(d, lab_id).__setitem__("check", report))
     return report
@@ -1465,7 +1466,11 @@ def missions_info(lab_id, user, missions=None):
     players = entry.get("missions") or {}
     view = ops.mission_view(missions, players.get(user) or {}, ops.score_board(missions, players))
     view["lab"] = lab_id
-    view["difficulty"] = ops.lab_difficulty(_lab_config(lab_id))
+    cfg = _lab_config(lab_id)
+    view["difficulty"] = ops.lab_difficulty(cfg)
+    dom = ops.scenario_for(cfg)
+    view["debrief"] = ops.scn.debrief(dom[1]) if dom else []
+    view["remediated"] = sorted((entry.get("remediated") or {}).keys())
     bad = [r["label"] for r in ((entry.get("check") or {}).get("results") or [])
            if r["status"] == "fail" and r["label"] in ("People and departments", "Planted weaknesses")]
     view["broken"] = bad
@@ -1504,6 +1509,27 @@ def _operations(lab_id):
 
 def _live_answer(lab_id, mission, answer):
     """(solved, what to say) for a mission that's checked against the lab itself."""
+    if str(mission["live"]).startswith("fixed:"):
+        wtype = mission["live"].split(":", 1)[1]
+        dom = ops.scenario_for(_lab_config(lab_id))
+        if not dom:
+            raise ApiError(409, "This lab has no domain to check.")
+        name = str(dom[0].get("vm_name", "")).replace("{{ range_id }}", lab_id)
+        dc = next((v for v in lab_detail(lab_id)["vms"] if v["name"] == name), None)
+        if not dc or not dc["on"]:
+            raise ApiError(409, "The domain controller is off, so I can't look. Power the lab on first.")
+        one = {**dom[1], "weaknesses": [w for w in dom[1]["weaknesses"] if w["type"] == wtype]}
+        try:
+            code, out, err = PROBE.guest(dc["id"], ops.powershell(ops.domain_probe(one)))
+        except ProxmoxError as exc:
+            raise ApiError(502, f"Couldn't look on the domain controller: {exc}")
+        seen = ops.last_json(out)
+        if not seen:
+            raise ApiError(502, "The domain controller didn't answer in a way I understood. Try again in a moment.")
+        gone = not (seen.get("weak") or {}).get(wtype, False)
+        if gone:   # remember it so the lab check stops expecting this weakness
+            LABS.update(lambda d: _lab_entry(d, lab_id).setdefault("remediated", {}).__setitem__(wtype, round(time.time())))
+        return gone, "It's still there. Make the change on the domain controller, then press Check."
     if mission["live"] == "owned":
         dom = ops.scenario_for(_lab_config(lab_id))
         if not dom:
@@ -1559,6 +1585,44 @@ def play_mission(lab_id, user, body):
             rec.update(done=round(time.time()), points=ops.earned(mission, hints))
     LABS.update(save)
     return {**missions_info(lab_id, user, missions), "correct": correct, "note": "" if correct else note}
+
+
+def reshuffle_lab(lab_id, user):
+    """Give a built lab a brand-new set of missions: same machines and people, new
+    weaknesses and answers. Rewrites the saved config and redeploys (re-runs Ansible,
+    no re-imaging), and wipes this lab's scores so it's a clean puzzle again."""
+    check_lab_id(lab_id)
+    cfg = _lab_config(lab_id)
+    dom = ops.scenario_for(cfg)
+    if not dom:
+        raise ApiError(400, "This lab has no domain, so there are no missions to shuffle.")
+    r = next((x for x in ranges() if x.get("rangeID") == lab_id), None)
+    if not r:
+        raise ApiError(404, f"There's no lab called {lab_id}.")
+    if (r.get("rangeState") or "") == "DEPLOYING":
+        raise ApiError(409, "This lab is building. Let it finish, then shuffle.")
+    dc, old = dom
+    fresh = ops.scn.reshuffle(old, secrets.randbelow(2 ** 31))
+    rv = dc.setdefault("role_vars", {})
+    rv["ad_users_scenario"] = ops.scn.pack(fresh)
+    rv["ad_users_retire"] = ops.scn.pack(old)   # the role removes the old weaknesses first
+    try:
+        saved = core.save_config(lab_id, cfg, f"# Reshuffled missions by lab {core.VERSION}")
+        core.run(["range", "config", "set", "-f", saved, "-r", lab_id], 120)
+        core.run(["range", "deploy", "-r", lab_id], 120)
+    except core.LudusError as exc:
+        raise ApiError(502, f"Couldn't start the reshuffle: {exc}")
+
+    def wipe(d):
+        e = _lab_entry(d, lab_id)
+        e.pop("missions", None)
+        e.pop("remediated", None)
+        e.pop("check", None)
+        e["state"] = "DEPLOYING"
+    LABS.update(wipe)
+    CACHE.drop("ranges", "missions")
+    record_activity(user, "reshuffle", lab_id, True, f"New {fresh['difficulty']} missions.")
+    return {"message": "Shuffling in new missions - the lab is redeploying. It'll re-check itself when it's done."}
 
 
 # ---- automatic power-off
@@ -1696,7 +1760,8 @@ def lab_extras(lab_id, user):
         missions = []
     mine = ops.mission_view(missions, (entry.get("missions") or {}).get(user) or {}, [])
     return {"check": check_info(lab_id, entry), "power": power_info(lab_id, entry, r.get("rangeState"), on),
-            "missions": {k: mine[k] for k in ("done", "total", "score", "max")}, "can_save": bool(entry.get("recipe"))}
+            "missions": {k: mine[k] for k in ("done", "total", "score", "max")}, "can_save": bool(entry.get("recipe")),
+            "can_reshuffle": bool(missions) and (r.get("rangeState") or "") != "DEPLOYING"}
 
 
 # ---- alerts
@@ -1803,6 +1868,30 @@ def delete_preset(preset_id):
 _GONE = {}
 
 
+CLEAN_SNAPSHOT = "clean-build"
+
+
+def _auto_snapshot(lab_id):
+    """Snapshot a freshly-built, healthy lab once, so there's always a known-good
+    point to roll back to after a drill breaks something. Best-effort and in the
+    background (snapshotting every VM is slow); it just appears under Roll back."""
+    if (LABS.read().get(lab_id) or {}).get("clean_snapshot"):
+        return
+    LABS.update(lambda d: _lab_entry(d, lab_id).__setitem__("clean_snapshot", True))
+
+    def work():
+        try:
+            core.result_message(core.run(["snapshots", "create", CLEAN_SNAPSHOT, "-d",
+                                          "Automatic snapshot, taken when the build passed its check", "-r", lab_id], 1800))
+            record_activity("BASTION", "snapshot_create", lab_id, True, "Took a clean snapshot after the build.")
+        except core.LudusError as exc:
+            LABS.update(lambda d: (d.get(lab_id) or {}).pop("clean_snapshot", None))   # let it try again next time
+            record_activity("BASTION", "snapshot_create", lab_id, False, str(exc))
+        finally:
+            CACHE.drop("ranges")
+    threading.Thread(target=work, daemon=True).start()
+
+
 def _build_finished(lab_id, state):
     if state == "SUCCESS":
         def report(result, error):
@@ -1814,6 +1903,7 @@ def _build_finished(lab_id, state):
                 more = f" and {len(names) - 4} more" if len(names) > 4 else ""
                 send_alert("builds", f"{lab_id} is built, with problems", f"Not working: {', '.join(names[:4])}{more}.", bad=True, page=_lab_page(lab_id))
             else:
+                _auto_snapshot(lab_id)   # a clean, healthy lab: save a known-good point
                 extra = f" {result['unknown']} couldn't be checked." if result["unknown"] else ""
                 send_alert("builds", f"{lab_id} is ready", f"{result['passed']} of {result['total']} checks passed.{extra}", page=_lab_page(lab_id))
         # Remembered on disk, so an update that restarts BASTION right now doesn't lose it.
@@ -1839,7 +1929,12 @@ def watch_once():
     for lab_id, r in labs.items():
         state, entry = r.get("rangeState") or "", known.get(lab_id) or {}
         if entry.get("state") != state:
-            LABS.update(lambda d: _lab_entry(d, lab_id).__setitem__("state", state))
+            def _mark(d, lid=lab_id, st=state):
+                e = _lab_entry(d, lid)
+                e["state"] = st
+                if st == "DEPLOYING":   # a new build/redeploy: the old clean snapshot is stale
+                    e.pop("clean_snapshot", None)
+            LABS.update(_mark)
             if entry.get("state") == "DEPLOYING":
                 CACHE.drop("ranges", "missions")
                 _build_finished(lab_id, state)
@@ -2402,6 +2497,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         ("GET", r"/api/labs/(?P<id>[^/]+)/missions", "lab_missions", True),
         ("POST", r"/api/labs/(?P<id>[^/]+)/missions", "lab_missions", True),
         ("POST", r"/api/labs/(?P<id>[^/]+)/power", "lab_power", True),
+        ("POST", r"/api/labs/(?P<id>[^/]+)/reshuffle", "lab_reshuffle", True),
         ("GET", r"/api/missions", "missions", True),
         ("GET", r"/api/presets", "presets", True),
         ("POST", r"/api/presets", "presets", True),
@@ -2577,6 +2673,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def api_lab_power(self, user, id):
         self._json(200, set_power(id, self._body()))
+
+    def api_lab_reshuffle(self, user, id):
+        self._json(200, reshuffle_lab(id, user))
 
     def api_presets(self, user):
         self._json(200, save_preset(user, self._body()) if self.command == "POST" else presets_info())
