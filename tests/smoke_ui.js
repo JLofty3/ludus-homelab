@@ -182,8 +182,8 @@ async function step(name, page, fn) {
   await step("build flow + confirm dialog + capacity meter", p, async () => {
     await p.goto(`${BASE}/static/index.html#/build`, { waitUntil: "networkidle" });
     await p.waitForSelector(".plan", { timeout: 6000 });
-    const btn = await p.waitForSelector('button:has-text("Build lab"):not([disabled])', { timeout: 6000 });
-    await btn.click();
+    // by selector, not by handle: the footer is redrawn when a fresh plan arrives
+    await p.click('button:has-text("Build lab"):not([disabled])', { timeout: 6000 });
     await p.waitForSelector(".cfm-cap", { timeout: 6000 });
     // the stub over-commits the node, so the meter must flag it red
     const over = await p.$(".cap-fill.cap-bad");

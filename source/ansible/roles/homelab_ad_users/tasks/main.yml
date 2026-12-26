@@ -21,7 +21,8 @@
   # name, password or group can't break the script or inject PowerShell.
   ansible.windows.win_powershell:
     parameters:
-      ScenarioJson: "{{ ad_users_scenario | default({}, true) | to_json }}"
+      # Stored encoded so the build log doesn't print the mission answers (v1.44.0/1: plain).
+      ScenarioJson: "{{ ad_users_scenario if ad_users_scenario is string else (ad_users_scenario | to_json) }}"
       Count: "{{ ad_users_count | default(25) | int }}"
       Password: "{{ ad_users_password | default('Password123!') }}"
       GroupsJson: "{{ ad_users_groups | default(['IT','HR','Finance','Sales','Operations']) | to_json }}"
@@ -34,7 +35,14 @@
 
       # --- the scenario: use what BASTION chose, or rebuild the legacy fixed one ---
       $s = $null
-      if ($ScenarioJson) { try { $s = ConvertFrom-Json $ScenarioJson } catch { } }
+      if ($ScenarioJson) {
+        # A scenario that can't be read is a fault to report, not a reason to quietly
+        # plant different weaknesses from the ones the missions ask about.
+        try {
+          $text = if ($ScenarioJson[0] -eq '{') { $ScenarioJson } else { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($ScenarioJson)) }
+          $s = ConvertFrom-Json $text
+        } catch { throw "The saved scenario couldn't be read: $_" }
+      }
       if (-not $s -or -not $s.weaknesses) {
         $first = 'James','Mary','Robert','Patricia','John','Jennifer','Michael','Linda','David',
                  'Elizabeth','William','Barbara','Richard','Susan','Joseph','Jessica','Thomas',
@@ -133,7 +141,8 @@
               $planted += "kerberoast $($w.account)"
             }
             'desc_password' {
-              [void](Ensure-User $w.account $w.account $null $null $w.dept $base "Do not change. Password: $($w.password)" $false)
+              $pw = ConvertTo-SecureString $w.password -AsPlainText -Force   # the note has to be true
+              [void](Ensure-User $w.account $w.account $null $null $w.dept $pw "Do not change. Password: $($w.password)" $false)
               $planted += "desc_password $($w.account)"
             }
             'unconstrained' {

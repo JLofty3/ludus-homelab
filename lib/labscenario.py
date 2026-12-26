@@ -11,6 +11,8 @@ The difficulty decides how many weaknesses a lab gets and from how deep a pool,
 how many hints each mission offers, and how much the points are worth. The seed
 decides which weaknesses, which accounts, which passwords and which department
 sizes - so two labs at the same difficulty are still different puzzles."""
+import base64
+import json
 import random
 import re
 
@@ -126,6 +128,10 @@ def build_scenario(seed, difficulty, groups=None):
     allowed = [w for w in POOL if WEAK_TIER[w] <= conf["tier"] and w != "kerberoast"]
     rnd.shuffle(allowed)
     chosen = ["kerberoast"] + allowed[: max(0, conf["weaknesses"] - 1)]
+    # "Prove it" means signing in as an ordinary user, which needs the password they all
+    # share. AS-REP roasting is how you earn it, so the two always come together.
+    if "genericall" in chosen and "asrep" not in chosen:
+        chosen[next(i for i, w in enumerate(chosen) if w not in ("kerberoast", "genericall"))] = "asrep"
     chosen = [w for w in POOL if w in chosen]   # back into a sensible playing order
 
     # Hand out distinct accounts.
@@ -142,8 +148,7 @@ def build_scenario(seed, difficulty, groups=None):
             sam, display, spn = next(svc)
             kerb_account = sam
             weaknesses.append({"type": "kerberoast", "account": sam, "display": display, "spn": spn,
-                               "password": rnd.choice(CRACKABLE), "dept": rnd.choice(groups),
-                               "enc": rnd.choice(["rc4", "rc4", "aes"])})
+                               "password": rnd.choice(CRACKABLE), "dept": rnd.choice(groups)})
         elif w == "desc_password":
             sam, display, _ = next(svc)
             weaknesses.append({"type": "desc_password", "account": sam, "display": display,
@@ -187,34 +192,47 @@ def _people(rnd, count, groups):
 
 
 def legacy_scenario(count=25, password="Password123!", groups=None, vulns=True):
-    """The fixed scenario the role used before this feature, rebuilt from the old
-    role vars - so a lab built on an older version still gets sensible missions."""
-    groups = groups if isinstance(groups, list) and groups else ["IT", "HR", "Finance", "Sales", "Operations"]
-    rnd = random.Random("legacy")
-    users = _people(rnd, min(int(count), 42), groups)
-    # Match what the old role actually planted, by name.
-    users = _ensure(users, groups, [("james.smith", "James Smith"), ("mary.davis", "Mary Davis")])
-    crowd_dept = groups[0]
+    """The fixed scenario the role planted before this feature, rebuilt from the old
+    role vars, name for name: the check counts these people and "Count the crowd" asks
+    about them, so this has to follow the role's own naming exactly.
+    tests/test_ps_roles.py compares the two."""
+    groups = groups if isinstance(groups, list) else DEPARTMENTS[:5]
+    users = []
+    for i in range(min(int(count), 676)):
+        f, s = FIRST[i % 26], LAST[(7 * (i % 26) + i // 26) % 26]
+        users.append({"sam": f"{f}.{s}".lower(), "name": f"{f} {s}", "given": f, "surname": s,
+                      "dept": groups[i % len(groups)] if groups else ""})
+    dept = "Finance" if "Finance" in groups else (groups or [""])[0]
     weaknesses = []
-    if vulns:
+    if vulns and len(users) > 1:
         weaknesses = [
             {"type": "kerberoast", "account": "svc-sql", "display": "SQL service account",
-             "spn": "MSSQLSvc/sql.{dns}:1433", "password": password, "dept": "IT", "enc": "rc4"},
-            {"type": "asrep", "who": "james.smith"},
-            {"type": "genericall", "who": "mary.davis", "over": "svc-sql"},
+             "spn": "MSSQLSvc/sql.{dns}:1433", "password": password, "dept": "IT"},
+            {"type": "asrep", "who": users[0]["sam"]},
+            {"type": "genericall", "who": users[1]["sam"], "over": "svc-sql"},
         ]
     return {"v": VERSION, "seed": 0, "difficulty": "easy", "password": password, "groups": groups,
-            "users": users, "crowd": {"dept": crowd_dept, "count": sum(1 for u in users if u["dept"] == crowd_dept)},
+            "users": users, "crowd": {"dept": dept, "count": sum(1 for u in users if u["dept"] == dept)},
             "weaknesses": weaknesses, "legacy": True}
 
 
-def _ensure(users, groups, wanted):
-    have = {u["sam"] for u in users}
-    for sam, name in wanted:
-        if sam not in have:
-            given, surname = name.split(" ", 1)
-            users.append({"sam": sam, "name": name, "given": given, "surname": surname, "dept": groups[0]})
-    return users
+# --------------------------------------------------------------------------
+# Storing it. Ludus prints a machine's role vars in the build log, which anyone
+# signed in can read, so the scenario is stored encoded: otherwise the log spells
+# out every answer. This stops spoilers; it isn't meant as security.
+# --------------------------------------------------------------------------
+def pack(scenario):
+    return base64.b64encode(json.dumps(scenario, separators=(",", ":")).encode()).decode()
+
+
+def unpack(value):
+    """The scenario from a role var, or None. v1.44.0 and .1 stored it as a plain dict."""
+    if isinstance(value, str) and value:
+        try:
+            value = json.loads(base64.b64decode(value, validate=True))
+        except ValueError:
+            return None
+    return value if isinstance(value, dict) and isinstance(value.get("weaknesses"), list) else None
 
 
 # --------------------------------------------------------------------------
@@ -251,22 +269,29 @@ def build_missions(scenario, can_look_inside=True, caldera=False, siem=None):
             [str(crowd["count"])], placeholder="A number", learn="ATT&CK T1087.002, Domain Account Discovery")
 
     if "kerberoast" in by_type:
+        # A delegation account has a service name too. Any of them is a right answer, and
+        # so is its password: those accounts were given the one everybody shares.
+        others = [w for w in scenario["weaknesses"] if w.get("spn") and w["type"] != "kerberoast"]
+        accounts = [by_type["kerberoast"]["account"]] + [w["account"] for w in others]
+        passwords = [by_type["kerberoast"]["password"]] + ([scenario["password"]] if others else [])
         add("odd-one", "Attack the domain", "The odd one out", 100,
-            "One account isn't a person. It runs a service and has a service name (SPN) registered in the directory. What's its username?",
-            "Which account has a Service Principal Name registered? Give its username.",
+            ("Not every account is a person. Some run" if others else "One account isn't a person. It runs")
+            + " a service and " + ("have" if others else "has") + " a service name (SPN) registered in the directory. "
+            + ("Give the username of one." if others else "What's its username?"),
+            "Name an account with a Service Principal Name registered.",
             ["Accounts that run services carry a Service Principal Name (SPN). Search the directory for any that do.",
              "On a domain-joined box: setspn -Q */*",
              "Ignore krbtgt and any computer accounts - you want the human-looking service user."],
-            [by_type["kerberoast"]["account"]], placeholder="Username",
+            accounts, placeholder="Username",
             learn="An account with an SPN is the starting point for Kerberoasting")
         add("crack", "Attack the domain", "Crack the service account", 200,
-            "Anyone in the domain can ask for a service ticket to that account, and part of it is encrypted with the account's password. "
+            "Anyone in the domain can ask for a service ticket to an account like that, and part of it is encrypted with the account's password. "
             "Request one, crack it offline, and enter the password.",
-            "Kerberoast that account and crack its password offline. What is it?",
+            "Kerberoast a service account and crack its password offline. What is it?",
             ["The technique is Kerberoasting. Impacket's GetUserSPNs (Linux) or Rubeus (Windows) will fetch the ticket.",
              "Hashcat mode 13100 cracks an RC4 ticket; 19700 if it came back as AES-256.",
              "It's a common word, a capital, a few digits and a symbol - a small wordlist with a rule gets it fast."],
-            [by_type["kerberoast"]["password"]], placeholder="Password", learn="ATT&CK T1558.003, Kerberoasting")
+            passwords, placeholder="Password", learn="ATT&CK T1558.003, Kerberoasting")
 
     if "asrep" in by_type:
         add("asrep", "Attack the domain", "The forgotten setting", 150,
@@ -285,12 +310,12 @@ def build_missions(scenario, can_look_inside=True, caldera=False, siem=None):
              "BloodHound draws these as inbound control. By hand it's the Security tab in AD Users & Computers with Advanced Features on.",
              "You're looking for a normal person with GenericAll over the service account."],
             [by_type["genericall"]["who"]], placeholder="Username", learn="Full control over an object is called GenericAll")
-        if can_look_inside:
+        if can_look_inside and "asrep" in by_type:   # there has to be a way to earn the login
             add("own-it", "Attack the domain", "Prove it", 250,
                 "Use that control: sign in as that person, set the service account's description to OWNED, then press Check and "
                 "BASTION will look on the domain controller.",
                 "Abuse the control to write OWNED into the service account's description, then press Check.",
-                ["Everyone here was handed the same starting password - you may already have the controller's.",
+                ["Everyone here was handed the same starting password. Crack it for one person (the forgotten setting) and it works for the rest.",
                  "Set-ADUser -Identity <svc> -Description OWNED, or the Attribute Editor in AD Users & Computers.",
                  "Change the account the permission is over, not your own."],
                 live="owned", owned_target=by_type["genericall"]["over"],
@@ -338,10 +363,10 @@ def build_missions(scenario, can_look_inside=True, caldera=False, siem=None):
     if "nested_admins" in by_type:
         g = by_type["nested_admins"]["group"]
         add("nested", "Attack the domain", "The hidden path", 250,
-            f"No ordinary user is directly in Domain Admins - but one reaches it through a group of groups. Trace the nesting and name the user.",
-            f"One user is an indirect member of Domain Admins through nested groups. Who?",
+            "No ordinary user is directly in Domain Admins - but one reaches it through a group of groups. Trace the nesting and name the user.",
+            "One user is an indirect member of Domain Admins through nested groups. Who?",
             ["Admin rights are often inherited through nested groups, not granted directly - which is exactly what hides them.",
-             f'Get-ADGroupMember "Domain Admins" -Recursive expands every nested group.',
+             'Get-ADGroupMember "Domain Admins" -Recursive expands every nested group.',
              f"Look for a human account that only reaches Domain Admins via {g}."],
             [by_type["nested_admins"]["who"]], placeholder="Username", learn="ATT&CK T1078.002, nested group membership")
 

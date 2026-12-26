@@ -616,9 +616,12 @@ def pve_guest_exec(vmid, command, input_data=None, wait=25):
 # Self-update info for the GUI. The update itself runs as root via `lab-update`;
 # the GUI only shows the version and whether a newer one has been published.
 # --------------------------------------------------------------------------
-def _github_releases_url(repo):
+def _published_version_url(repo):
+    """The version file on the repo's main branch: exactly what an update would pull.
+    (This used to ask for the latest GitHub *release*. Nothing is released that way, so
+    the answer was always "no update".)"""
     m = re.search(r"github\.com[:/]+([^/]+)/([^/]+?)(?:\.git)?/?$", repo or "")
-    return f"https://api.github.com/repos/{m.group(1)}/{m.group(2)}/releases/latest" if m else None
+    return f"https://raw.githubusercontent.com/{m.group(1)}/{m.group(2)}/HEAD/lib/labcore.py" if m else None
 
 
 def _parse_version(v):
@@ -626,29 +629,46 @@ def _parse_version(v):
 
 
 def _latest_remote_version():
-    url = _github_releases_url(LAB_UPDATE_REPO)
+    url = _published_version_url(LAB_UPDATE_REPO)
     if not url:
         return None
     try:
-        req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json",
-                                                   "User-Agent": "ludus-lab-web"})
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            tag = (json.loads(resp.read().decode() or "{}").get("tag_name") or "").lstrip("vV")
-        return tag or None
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "BASTION"}), timeout=8) as resp:
+            m = re.search(r'^VERSION = "([\d.]+)"', resp.read(200000).decode("utf-8", "replace"), re.MULTILINE)
+        return m.group(1) if m else None
     except (urllib.error.URLError, OSError, ValueError):
         return None
 
 
+_LATEST = {"version": None, "checked": 0}
+
+
+def latest_version(wait=False):
+    """The newest published version, looked up at most every 15 minutes. The top bar
+    asks for this constantly, so it gets the last answer and the lookup happens behind
+    it: a node with no internet must not make every page wait."""
+    def look():
+        found = _latest_remote_version()
+        if found:   # a failed lookup doesn't un-know an update
+            _LATEST["version"] = found
+    if LAB_UPDATE_GIT and LAB_UPDATE_REPO and time.time() - _LATEST["checked"] > 900:
+        _LATEST["checked"] = time.time()
+        if wait:
+            look()
+        else:
+            threading.Thread(target=look, daemon=True).start()
+    return _LATEST["version"]
+
+
+def is_newer(version):
+    return bool(version) and _parse_version(version) > _parse_version(core.VERSION)
+
+
 def update_info():
-    info = {"version": core.VERSION, "git": LAB_UPDATE_GIT, "command": LAB_UPDATE_CMD,
-            "repo": LAB_UPDATE_REPO or None, "latest": None, "newer": False,
+    latest = latest_version(wait=True)
+    return {"version": core.VERSION, "git": LAB_UPDATE_GIT, "command": LAB_UPDATE_CMD,
+            "repo": LAB_UPDATE_REPO or None, "latest": latest, "newer": is_newer(latest),
             "web_update": LAB_UPDATE_WEB and LAB_UPDATE_GIT and bool(LAB_UPDATE_TRIGGER)}
-    if LAB_UPDATE_GIT and LAB_UPDATE_REPO:
-        latest = CACHE.get("update-latest", 900, _latest_remote_version)
-        if latest:
-            info["latest"] = latest
-            info["newer"] = _parse_version(latest) > _parse_version(core.VERSION)
-    return info
 
 
 def _read_git_sha():
@@ -1840,7 +1860,17 @@ def watch_once():
             print(f"auto power-off for {lab_id}: {exc!r}", flush=True)
 
 
+def _carry_scores_over(data):
+    """v1.44.0 renamed two missions. Keep what people had already scored on them."""
+    for entry in data.values():
+        for record in (entry.get("missions") or {}).values():
+            for old, new in (("no-preauth", "asrep"), ("permissions", "genericall")):
+                if old in record:
+                    record.setdefault(new, record.pop(old))
+
+
 def _watcher():
+    LABS.update(_carry_scores_over)
     while True:
         try:
             watch_once()
@@ -2528,13 +2558,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 running = sum(1 for v in qvms if v.get("status") == "running")
             except ProxmoxError:
                 running = None
-        # Folded into this 30s poll so the top bar can flag a new version without a
-        # request of its own; the GitHub lookup underneath is cached for 15 minutes.
-        up = {"available": False, "latest": None}
-        if LAB_UPDATE_GIT and LAB_UPDATE_REPO:
-            latest = CACHE.get("update-latest", 900, _latest_remote_version)
-            if latest:
-                up = {"available": _parse_version(latest) > _parse_version(core.VERSION), "latest": latest}
+        latest = latest_version()   # folded into this poll so the top bar can flag an update
+        up = {"available": is_newer(latest), "latest": latest}
         self._json(200, {"node": pve_node(), "version": core.VERSION,
                          "memory": {"total": total, "available": avail}, "templates": counts,
                          "storage": storage, "cpu": cpu, "uptime": uptime, "running_vms": running,

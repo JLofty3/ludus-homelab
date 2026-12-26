@@ -280,6 +280,25 @@ class Missions(unittest.TestCase):
         b = {m["id"]: m["answers"] for m in ops.missions_for(config("ad-basic", addons=(), difficulty="hard", seed=2)) if m["answers"]}
         self.assertNotEqual(a.get("crack"), b.get("crack"))
 
+    def test_every_lab_is_fair(self):
+        for difficulty in ops.scn.ORDER:
+            for seed in range(300):
+                s = ops.scn.build_scenario(seed, difficulty)
+                self.assertEqual(ops.scn.unpack(ops.scn.pack(s)), s)
+                kinds = [w["type"] for w in s["weaknesses"]]
+                self.assertEqual(len(set(kinds)), ops.scn.DIFFICULTY[difficulty]["weaknesses"], (difficulty, seed))
+                missions = {m["id"]: m for m in ops.scn.build_missions(s, True)}
+                self.assertEqual(sorted(missions["odd-one"]["answers"]), sorted(w["account"] for w in s["weaknesses"] if w.get("spn")))
+                if "own-it" in missions:   # signing in as someone needs a password you can earn
+                    self.assertIn("asrep", missions)
+                targets = [w["who"] for w in s["weaknesses"] if w.get("who")]
+                self.assertEqual(len(targets), len(set(targets)))
+
+    def test_renamed_missions_keep_their_scores(self):
+        data = {"A": {"missions": {"me": {"no-preauth": {"done": 1, "points": 150}, "crack": {"done": 1, "points": 200}}}}, "B": {}}
+        server._carry_scores_over(data)
+        self.assertEqual(data["A"]["missions"]["me"], {"asrep": {"done": 1, "points": 150}, "crack": {"done": 1, "points": 200}})
+
     def test_scoreboard(self):
         board = ops.score_board(self.missions, {"a": {"crowd": {"done": 1, "points": 50}},
                                                 "b": {"crack": {"done": 1, "points": 160}, "gone": {"done": 1, "points": 999}}, "c": {"crowd": {"hints": 1}}})
@@ -722,6 +741,43 @@ class ServerPresets(ServerCase):
         p = ops.make_preset("x", "me", {"blueprint": "b", "options": {"pw": "Secret123!", "n": 2, "junk": 1}}, schema, 0)
         self.assertEqual((p["options"], p["ask"]), ({"n": 2}, ["Admin password"]))
         self.assertNotIn("Secret123!", json.dumps(p))
+
+
+class UpdateBadge(unittest.TestCase):
+    """The first version of this asked for GitHub releases, which this repo has never had,
+    and its tests handed it the answer - so it passed and could never have worked."""
+
+    def setUp(self):
+        for p in (mock.patch.multiple(server, LAB_UPDATE_GIT=True, LAB_UPDATE_REPO="https://github.com/o/r.git"),
+                  mock.patch.dict(server._LATEST, version=None, checked=0)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_reads_the_version_an_update_would_install(self):
+        self.assertEqual(server._published_version_url("https://github.com/o/r.git"), "https://raw.githubusercontent.com/o/r/HEAD/lib/labcore.py")
+        self.assertEqual(server._published_version_url("git@github.com:o/r"), "https://raw.githubusercontent.com/o/r/HEAD/lib/labcore.py")
+        with open(os.path.join(ROOT, "lib/labcore.py"), "rb") as fh, mock.patch.object(server.urllib.request, "urlopen", return_value=fh):
+            self.assertEqual(server._latest_remote_version(), core.VERSION)   # our own file, as GitHub serves it
+
+    def test_newer_older_same(self):
+        self.assertTrue(server.is_newer("99.0.0"))
+        self.assertFalse(server.is_newer(core.VERSION) or server.is_newer("1.2.3") or server.is_newer(None))
+
+    def test_a_slow_or_missing_internet_never_holds_the_page_up(self):
+        gate = threading.Event()
+        with mock.patch.object(server, "_latest_remote_version", side_effect=lambda: gate.wait(5) and "99.0.0") as look:
+            started = time.time()
+            self.assertIsNone(server.latest_version())
+            self.assertIsNone(server.latest_version())
+            self.assertLess(time.time() - started, 1)
+            gate.set()
+            end = time.time() + 5
+            while server._LATEST["version"] is None and time.time() < end:
+                time.sleep(0.02)
+            self.assertEqual((server.latest_version(), look.call_count), ("99.0.0", 1))
+        server._LATEST["checked"] = 0
+        with mock.patch.object(server, "_latest_remote_version", return_value=None):
+            self.assertEqual(server.latest_version(wait=True), "99.0.0", "a failed lookup must not hide a known update")
 
 
 class ServerAlerts(ServerCase):

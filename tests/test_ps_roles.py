@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import yaml
 
@@ -55,7 +56,7 @@ def populate(scenario=None, count=25, password="Password123!", depts=DEPTS, vuln
     """Run the role's planting script against the fake AD. Pass a scenario, or leave
     it out to exercise the legacy path from the old count/password/groups/vulns vars."""
     script = yaml.safe_load(read(AD))[0]["ansible.windows.win_powershell"]["script"]
-    params = {"ScenarioJson": json.dumps(scenario) if scenario else "{}",
+    params = {"ScenarioJson": scn.pack(scenario) if scenario else "",
               "Count": count, "Password": password, "GroupsJson": json.dumps(depts), "Vulns": vulns}
     with tempfile.TemporaryDirectory() as d:
         with open(d + "/s.ps1", "w") as fh:
@@ -169,6 +170,16 @@ class LegacyPath(unittest.TestCase):
         self.assertIn("GenericAll", [r["Right"] for r in o["acl"][by["svc-sql"]["DistinguishedName"]]])
         self.assertEqual(by["svc-sql"]["DistinguishedName"].count("OU=IT"), 1)
 
+    def test_the_gui_expects_exactly_the_people_the_role_makes(self):
+        for count, depts in ((25, DEPTS), (60, DEPTS), (30, ["Ops", "Legal"])):
+            o = populate(None, count=count, depts=depts)
+            leg = scn.legacy_scenario(count=count, groups=depts)
+            real = {u["SamAccountName"]: u["Department"] for u in o["users"] if u["Department"]}
+            self.assertEqual({u["sam"]: u["dept"] for u in leg["users"]}, real)
+            self.assertEqual(leg["crowd"]["count"], len(o["groups"][leg["crowd"]["dept"]]))
+            seen = ops.last_json(populate(None, count=count, depts=depts, then=[ops.domain_probe(leg)])["then"][0])
+            self.assertEqual((seen["people"], all(seen["weak"].values())), (count, True))
+
     def test_legacy_scenario_targets_match_what_was_planted(self):
         o = populate(None)
         leg = scn.legacy_scenario()
@@ -203,14 +214,19 @@ class CheckLooksInside(unittest.TestCase):
         cfg = {"ludus": [{"vm_name": "x-dc01", "hostname": "DC01", "template": "win2022-server-x64-template",
                           "vlan": 10, "ip_last_octet": 10, "domain": {"fqdn": "range.lab", "role": "primary-dc"},
                           "roles": ["homelab.homelab_ad_users"],
-                          "role_vars": {"ad_users_scenario": s}}]}
+                          "role_vars": {"ad_users_scenario": scn.pack(s)}}]}
         m = {x["id"]: x for x in ops.missions_for(cfg)}
         o = populate(s)
         by = {u["SamAccountName"]: u for u in o["users"]}
         # The account the SPN is on is the odd-one answer; its password is the crack answer.
-        spn_accounts = [u for u, x in by.items() if any(x["SPN"]) and u in {w["account"] for w in s["weaknesses"] if w["type"] == "kerberoast"}]
-        self.assertEqual(m["odd-one"]["answers"], spn_accounts)
-        self.assertTrue(ops.answer_ok(m["crack"], by[m["odd-one"]["answers"][0]]["Password"]))
+        # EVERY account that has one has to be accepted, or a right answer gets refused.
+        spn_accounts = [u for u, x in by.items() if any(x["SPN"])]
+        self.assertEqual(sorted(m["odd-one"]["answers"]), sorted(spn_accounts))
+        for u in spn_accounts:
+            self.assertTrue(ops.answer_ok(m["crack"], by[u]["Password"]), u)
+        # The password left in a description has to be the account's real one.
+        note = next(u for u in by.values() if "Password:" in (u["Description"] or ""))
+        self.assertIn(note["Password"], note["Description"])
         self.assertTrue(ops.answer_ok(m["asrep"], next(u for u, x in by.items() if x["NoPreAuth"])))
         self.assertTrue(ops.answer_ok(m["crowd"], len(o["groups"][s["crowd"]["dept"]])))
 
@@ -230,6 +246,43 @@ class CheckLooksInside(unittest.TestCase):
     def test_encoded_command_survives(self):
         r = subprocess.run(["pwsh", *ops.powershell("Write-Output \"it's a \\ 'test' & \u00e9\"")[1:]], capture_output=True, text=True, env=ENV)
         self.assertEqual(r.stdout.strip(), "it's a \\ 'test' & \u00e9")
+
+
+@unittest.skipUnless(shutil.which("ansible-playbook") and shutil.which("pwsh"), "ansible or pwsh not installed")
+class ThroughAnsible(unittest.TestCase):
+    """The scenario's real journey: saved role vars, Ludus's own step that sets them
+    (copied from its range-management/ludus.yml), then this role's parameters."""
+
+    def carry(self, role_vars):
+        params = yaml.safe_load(read(AD))[0]["ansible.windows.win_powershell"]["parameters"]
+        with tempfile.TemporaryDirectory() as d:
+            play = [{"hosts": "localhost", "gather_facts": False, "vars": {"saved": role_vars, "ad_users_scenario": ""}, "tasks": [
+                {"ansible.builtin.set_fact": {"{{ role_item.key }}": "{{ role_item.value }}"}, "loop": "{{ saved | dict2items }}",
+                 "loop_control": {"loop_var": "role_item"}},
+                {"ansible.builtin.copy": {"dest": d + "/out", "content": params["ScenarioJson"]}, "no_log": True}]}]
+            with open(d + "/p.yml", "w") as fh:
+                yaml.safe_dump(play, fh)
+            r = subprocess.run(["ansible-playbook", "-i", "localhost,", "-c", "local", d + "/p.yml"], capture_output=True, text=True, env=ENV, timeout=120)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            return read(d + "/out"), r.stdout
+
+    def test_arrives_intact_and_the_log_keeps_the_answers_secret(self):
+        s = expert_scenario()
+        text, log = self.carry({"ad_users_scenario": scn.pack(s), "ad_users_difficulty": "expert"})
+        self.assertEqual(text, scn.pack(s))
+        for w in s["weaknesses"]:
+            for key in ("account", "who", "password"):
+                self.assertNotIn(str(w.get(key, "\0")), log)
+
+    def test_plain_scenarios_from_the_first_release_still_work(self):
+        s = scn.build_scenario(4, "medium")
+        text, _ = self.carry({"ad_users_scenario": s})
+        self.assertEqual(json.loads(text), s)
+        self.assertEqual(self.carry({})[0], "")
+
+    def test_an_unreadable_scenario_is_reported(self):
+        with mock.patch.object(scn, "pack", return_value="not!base64"):
+            self.assertIn("couldn't be read", populate({"weaknesses": []})["error"])
 
 
 @unittest.skipUnless(shutil.which("ansible-playbook"), "ansible not installed")

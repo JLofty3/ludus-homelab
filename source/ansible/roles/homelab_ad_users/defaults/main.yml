@@ -1,4 +1,9 @@
 ---
+# BASTION fills ad_users_scenario in for every new lab: a random set of people,
+# passwords and weaknesses at the chosen difficulty (see lib/labscenario.py). When it's
+# there, everything below is ignored; without it, these give the classic fixed domain.
+ad_users_scenario: ""
+
 # How many named domain users to create (spread across the department OUs below).
 ad_users_count: 25
 

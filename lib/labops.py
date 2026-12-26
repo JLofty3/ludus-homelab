@@ -87,8 +87,8 @@ def scenario_for(cfg):
     the same weaknesses that version actually planted - so its missions still work."""
     for vm in core.primary_dcs(cfg):
         if _has(vm, "homelab_ad_users"):
-            saved = (vm.get("role_vars") or {}).get("ad_users_scenario")
-            if isinstance(saved, dict) and isinstance(saved.get("weaknesses"), list):
+            saved = scn.unpack((vm.get("role_vars") or {}).get("ad_users_scenario"))
+            if saved:
                 return vm, saved
             groups = _rv(vm, "ad_users_groups", AD_GROUPS)
             return vm, scn.legacy_scenario(

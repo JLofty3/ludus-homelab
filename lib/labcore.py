@@ -20,7 +20,7 @@ import labscenario
 
 import yaml
 
-VERSION = "1.44.1"
+VERSION = "1.44.2"
 LUDUS = os.environ.get("LUDUS_BIN", "ludus")
 KEY_FILES = [p for p in (os.environ.get("LAB_KEY_FILE"), "/root/.config/ludus-lab/env", "/etc/ludus-lab/env") if p]
 DEFAULT_ROUTER_TEMPLATE = "debian-13-x64-server-template"
@@ -1848,11 +1848,11 @@ def finalize_scenarios(cfg, seed=None):
         rv = dc.get("role_vars") or {}
         if not any(str(r).split(".")[-1] == "homelab_ad_users" for r in role_names(dc)):
             continue
-        if isinstance(rv.get("ad_users_scenario"), dict):
+        if labscenario.unpack(rv.get("ad_users_scenario")):
             continue
         dc_seed = random.randrange(2 ** 31) if seed is None else seed
         scenario = labscenario.build_scenario(dc_seed, rv.get("ad_users_difficulty"))
-        dc.setdefault("role_vars", {})["ad_users_scenario"] = scenario
+        dc.setdefault("role_vars", {})["ad_users_scenario"] = labscenario.pack(scenario)
 
 
 def build_lab_config(blueprint_id, base_cfg, options, addons=(), dfir_template=None,

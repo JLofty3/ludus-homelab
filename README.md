@@ -415,6 +415,9 @@ difficulties also give fewer hints, terser briefs and more points. Rebuilding a 
 its scenario (and your scores); a brand-new lab rolls a fresh one. The missions page shows
 each lab's difficulty. SOC Lab on its own has no domain, so no missions.
 
+The scenario is saved with the lab in encoded form, so the build log doesn't give the answers
+away. That's to avoid spoilers, not security: anyone with root on the node can decode it.
+
 The lab check verifies each planted weakness independently, so if the domain controller
 didn't take one you'll see exactly which on the lab's page.
 
