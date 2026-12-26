@@ -30,7 +30,7 @@ Object.assign(DETAIL, { can_save: true, missions: { done: 1, total: 2, score: 50
     { group: "Machines", label: "dc01", status: "ok", detail: "Up and answering", fix: "" }] } } });
 const mission = (id, title, extra) => Object.assign({ id, track: "Attack the domain", title, points: 100, brief: "Find it.", kind: "answer", placeholder: "Username", hints: [], hints_left: 1,
   worth: 100, hint_cost: 20, can_reveal: false, solved: false, revealed: false, earned: 0, answer: null, learn: null }, extra);
-const MISSIONS = { lab: "lab", broken: [], score: 50, max: 150, done: 1, total: 2, board: [{ user: "JL", score: 50, done: 1 }, { user: "sam", score: 20, done: 1 }],
+const MISSIONS = { lab: "lab", broken: [], score: 50, max: 150, done: 1, total: 2, difficulty: "medium", debrief: [{ title: "Kerberoasting", what: "x", detect: "4769", fix: "gMSA", attack: "T1558.003" }], livefire: { available: true, on: false, window: 4, status: "off", detections: {} }, board: [{ user: "JL", score: 50, done: 1 }, { user: "sam", score: 20, done: 1 }],
   missions: [mission("crowd", "Count the crowd", { solved: true, earned: 50, answer: "5", learn: "T1087.002" }), mission("odd-one", "The odd one out")] };
 const SOLVED = { ...MISSIONS, score: 150, done: 2, correct: true, note: "", missions: [MISSIONS.missions[0], mission("odd-one", "The odd one out", { solved: true, earned: 100, answer: "svc-sql" })] };
 const PRESETS = { presets: [{ id: "ab12", name: "Friday lab", blueprint: "soc-lab", options: {}, addons: [], dfir_template: "", ram_profile: "standard", ask: [], by: "JL", ts: 0 }] };
@@ -142,8 +142,12 @@ async function step(name, page, fn) {
     await p.fill("#preset-name", "Mine"); await p.click('.modal-dialog button:has-text("Save preset")');
     await p.waitForSelector(".modal-backdrop", { state: "detached", timeout: 3000 });
   });
-  await step("missions: answer one", p, async () => {
+  await step("missions: answer one, plus reshuffle/debrief/live-fire controls", p, async () => {
     await p.goto(`${BASE}/static/index.html#/missions`, { waitUntil: "networkidle" });
+    await p.waitForSelector('.mission-actions button:has-text("New missions")', { timeout: 5000 });
+    if (!(await p.$('.livefire-wrap button'))) throw new Error("live-fire control missing for admin");
+    await p.click(".debrief summary");
+    await p.waitForSelector(".debrief-list li", { timeout: 3000 });
     await p.fill("#m-odd-one", "svc-sql"); await p.click(".mission-answer button");
     await p.waitForSelector(".mission.just-solved", { timeout: 5000 });
     if ((await p.locator(".mission-board li").count()) !== 2) throw new Error("scoreboard missing");

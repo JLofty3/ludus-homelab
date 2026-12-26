@@ -431,6 +431,11 @@ away. That's to avoid spoilers, not security: anyone with root on the node can d
 - A **clean snapshot** is taken automatically when a freshly-built lab passes its
   check, so there's always a known-good point under **Roll back** to return to
   after a drill breaks something.
+- **Live fire** (admin, on the Missions page, for a lab with CALDERA) arms a
+  surprise attack: at a random time BASTION starts a CALDERA operation with no
+  warning, and a "Catch the live fire" mission asks you to find it in your logs and
+  name a technique it used - timed, so you see how long detection took. It runs real
+  emulation in the isolated range; turn it off to stop arming new ones.
 
 The lab check verifies each planted weakness independently, so if the domain controller
 didn't take one you'll see exactly which on the lab's page.

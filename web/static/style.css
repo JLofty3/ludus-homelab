@@ -1166,3 +1166,9 @@ a.nmi-v { color: var(--accent-strong); }
 .debrief-list p { margin: 0; color: var(--ink-2); }
 .debrief-row { display: grid; grid-template-columns: 70px 1fr; gap: 8px; font-size: 0.9rem; }
 .debrief-k { color: var(--ink-3); font-weight: 600; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; padding-top: 2px; }
+
+/* ---------- live fire ---------- */
+.livefire-wrap { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-left: 10px; }
+.btn.live-on { border-color: var(--bad); color: var(--bad); }
+.btn.live-on .ico { color: var(--bad); }
+.mission-track h2 { position: relative; }

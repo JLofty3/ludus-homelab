@@ -1457,7 +1457,16 @@ def check_info(lab_id, entry):
 
 # ---- missions
 def _missions(lab_id):
-    return ops.missions_for(_lab_config(lab_id), pve_enabled())
+    missions = ops.missions_for(_lab_config(lab_id), pve_enabled())
+    lf = (LABS.read().get(lab_id) or {}).get("livefire") or {}
+    if lf.get("op"):   # an attack has run: add the detection mission
+        missions.append({"id": "livefire", "track": "Live fire", "title": "Catch the live fire", "points": LIVEFIRE_POINTS,
+                         "brief": "An attack was launched in this lab with no warning. Find it in your logs and name one ATT&CK technique it used.",
+                         "hints": ["Start from the machines your agents are on and look for a burst of odd activity.",
+                                   "The Red page has the operation's full answer key once you've hunted."],
+                         "answers": None, "live": "livefire", "placeholder": "T....",
+                         "learn": "Timed detection - the clock started when the attack did."})
+    return missions
 
 
 def missions_info(lab_id, user, missions=None):
@@ -1471,6 +1480,7 @@ def missions_info(lab_id, user, missions=None):
     dom = ops.scenario_for(cfg)
     view["debrief"] = ops.scn.debrief(dom[1]) if dom else []
     view["remediated"] = sorted((entry.get("remediated") or {}).keys())
+    view["livefire"] = livefire_info(lab_id, entry)
     bad = [r["label"] for r in ((entry.get("check") or {}).get("results") or [])
            if r["status"] == "fail" and r["label"] in ("People and departments", "Planted weaknesses")]
     view["broken"] = bad
@@ -1507,7 +1517,7 @@ def _operations(lab_id):
     return [o for o in ops_list if o.get("state") == "finished" and (o.get("chain") or o.get("links"))]
 
 
-def _live_answer(lab_id, mission, answer):
+def _live_answer(lab_id, user, mission, answer):
     """(solved, what to say) for a mission that's checked against the lab itself."""
     if str(mission["live"]).startswith("fixed:"):
         wtype = mission["live"].split(":", 1)[1]
@@ -1543,6 +1553,21 @@ def _live_answer(lab_id, mission, answer):
         except ProxmoxError as exc:
             raise ApiError(502, f"Couldn't look on the domain controller: {exc}")
         return "owned" in out.lower(), f"The description is still \"{out.strip()[:80] or 'empty'}\"."
+    if mission["live"] == "livefire":
+        lf = (LABS.read().get(lab_id) or {}).get("livefire") or {}
+        op = lf.get("op") or {}
+        if not op:
+            raise ApiError(409, "No live fire has run in this lab yet.")
+        try:
+            used, _state = _op_techniques(_caldera_for(lab_id), op["id"])
+        except ApiError as exc:
+            raise ApiError(502, str(exc))
+        ok = ops.technique_ok(answer, used)
+        if ok:
+            took = max(1, round((time.time() - op.get("started", time.time())) / 60))
+            LABS.update(lambda d: (_lab_entry(d, lab_id).setdefault("livefire", {}).setdefault("detected", {})).__setitem__(user, took))
+            return True, ""
+        return False, "No technique from the live fire matches that. Keep hunting - the Red page has the answer key."
     done = _operations(lab_id)
     if mission["live"] == "operation":
         return bool(done), "No finished operation yet. Start one, or give the current one a few more minutes."
@@ -1564,7 +1589,7 @@ def play_mission(lab_id, user, body):
         return {**missions_info(lab_id, user, missions), "correct": True}
     if do == "answer":
         if mission["live"]:
-            correct, note = _live_answer(lab_id, mission, str(body.get("answer") or "")[:200])
+            correct, note = _live_answer(lab_id, user, mission, str(body.get("answer") or "")[:200])
         else:
             correct, note = ops.answer_ok(mission, str(body.get("answer") or "")[:200]), "Not that one. Have another look."
     elif do not in ("hint", "reveal"):
@@ -1761,7 +1786,8 @@ def lab_extras(lab_id, user):
     mine = ops.mission_view(missions, (entry.get("missions") or {}).get(user) or {}, [])
     return {"check": check_info(lab_id, entry), "power": power_info(lab_id, entry, r.get("rangeState"), on),
             "missions": {k: mine[k] for k in ("done", "total", "score", "max")}, "can_save": bool(entry.get("recipe")),
-            "can_reshuffle": bool(missions) and (r.get("rangeState") or "") != "DEPLOYING"}
+            "can_reshuffle": bool(missions) and (r.get("rangeState") or "") != "DEPLOYING",
+            "livefire": livefire_info(lab_id, entry)}
 
 
 # ---- alerts
@@ -1864,6 +1890,104 @@ def delete_preset(preset_id):
     return {"message": "Preset deleted."}
 
 
+# --------------------------------------------------------------------------
+# Live fire: with it armed, BASTION starts a CALDERA operation at a random time
+# (no warning - that's the point), and a "Catch the live fire" mission asks you to
+# find it in your logs and name a technique. It records how long you took.
+# Opt-in per lab, admin only; needs CALDERA and agents. The attack itself reuses the
+# same call the Red tools use to start an operation.
+# --------------------------------------------------------------------------
+LIVEFIRE_POINTS = 300
+
+
+def livefire_info(lab_id, entry):
+    lf = entry.get("livefire") or {}
+    has_caldera = any("CALDERA" in t.get("label", "") for t in (next((x for x in ranges() if x.get("rangeID") == lab_id), {}) or {}).get("VMs", []) or [])         or _has_caldera(lab_id)
+    op = lf.get("op") or {}
+    status = "off"
+    if lf.get("on"):
+        status = "running" if op and not op.get("done") else "armed"
+    return {"available": has_caldera, "on": bool(lf.get("on")), "window": lf.get("window", 4),
+            "status": status, "ran": bool(op), "detections": lf.get("detected") or {}}
+
+
+def _has_caldera(lab_id):
+    try:
+        return any("CALDERA" in t.get("label", "") for t in lab_detail(lab_id).get("tools", []))
+    except ApiError:
+        return False
+
+
+def set_livefire(lab_id, body):
+    check_lab_id(lab_id)
+    on = bool(body.get("on"))
+    try:
+        window = int(body.get("window") or 4)
+    except (TypeError, ValueError):
+        window = 4
+    window = min(24, max(1, window))
+    if on and not _has_caldera(lab_id):
+        raise ApiError(400, "Live fire needs CALDERA in the lab. Add the CALDERA add-on, or build a detection lab.")
+
+    def change(data):
+        lf = _lab_entry(data, lab_id).setdefault("livefire", {})
+        lf["on"], lf["window"] = on, window
+        if on:
+            lf.setdefault("detected", {})
+            lf["next"] = time.time() + secrets.randbelow(max(1, window * 3600))   # some time in the window
+        else:
+            lf.pop("next", None)
+    LABS.update(change)
+    return {"message": "Live fire is armed - an attack will run at some point." if on else "Live fire is off."}
+
+
+def _op_techniques(url, op_id):
+    op = caldera_request(url, "GET", "/api/v2/operations/" + urllib.parse.quote(str(op_id), safe="")) or {}
+    out = []
+    for link in (op.get("chain") or op.get("links") or []):
+        tid = (link.get("ability") or {}).get("technique_id")
+        if tid:
+            out.append(tid)
+    return out, op.get("state")
+
+
+def _fire_livefire(lab_id):
+    """Start a surprise operation. Best-effort; a lab with no CALDERA key or no agents
+    just doesn't fire, and tries again next tick."""
+    try:
+        url = _caldera_for(lab_id)
+        advs = caldera_request(url, "GET", "/api/v2/adversaries") or []
+        advs = [a for a in advs if a.get("adversary_id") and (a.get("atomic_ordering") or a.get("name"))]
+        if not advs:
+            return
+        adv = secrets.choice(advs)
+        op = caldera_request(url, "POST", "/api/v2/operations",
+                             {"name": "live-fire", "adversary": {"adversary_id": adv["adversary_id"]},
+                              "auto_close": False, "state": "running"}) or {}
+        if not op.get("id"):
+            return
+
+        def change(data):
+            lf = _lab_entry(data, lab_id).setdefault("livefire", {})
+            lf["op"] = {"id": op["id"], "name": op.get("name") or "live-fire", "started": time.time(), "done": False}
+            lf["detected"] = {}
+            lf["next"] = time.time() + (lf.get("window", 4) * 3600) + secrets.randbelow(4 * 3600)   # re-arm, later
+        LABS.update(change)
+        record_activity("BASTION", "livefire", lab_id, True, f"Live fire: started {adv.get('name')}.")
+    except (ApiError, ProxmoxError) as exc:
+        print(f"live fire for {lab_id}: {exc}", flush=True)
+
+
+def _livefire_tick(lab_id, entry, r):
+    lf = entry.get("livefire") or {}
+    if not lf.get("on") or (r.get("rangeState") or "") != "SUCCESS":
+        return
+    if not lf.get("next") or time.time() < lf["next"]:
+        return
+    if any(v.get("poweredOn") for v in r.get("VMs") or []) if r.get("VMs") is not None else True:
+        _fire_livefire(lab_id)
+
+
 # ---- the watcher: notices finished builds and runs automatic power-off
 _GONE = {}
 
@@ -1940,6 +2064,10 @@ def watch_once():
                 _build_finished(lab_id, state)
         elif entry.get("check_due") and state == "SUCCESS" and lab_id not in _CHECKS:
             _build_finished(lab_id, state)
+        try:
+            _livefire_tick(lab_id, entry, r)
+        except Exception as exc:   # noqa: BLE001
+            print(f"live fire for {lab_id}: {exc!r}", flush=True)
         p = entry.get("power") or {}
         if state == "DEPLOYING" or not (p.get("off_at") or p.get("idle_hours")):
             continue
@@ -2498,6 +2626,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         ("POST", r"/api/labs/(?P<id>[^/]+)/missions", "lab_missions", True),
         ("POST", r"/api/labs/(?P<id>[^/]+)/power", "lab_power", True),
         ("POST", r"/api/labs/(?P<id>[^/]+)/reshuffle", "lab_reshuffle", True),
+        ("POST", r"/api/labs/(?P<id>[^/]+)/livefire", "lab_livefire", True),
         ("GET", r"/api/missions", "missions", True),
         ("GET", r"/api/presets", "presets", True),
         ("POST", r"/api/presets", "presets", True),
@@ -2676,6 +2805,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def api_lab_reshuffle(self, user, id):
         self._json(200, reshuffle_lab(id, user))
+
+    def api_lab_livefire(self, user, id):
+        if not self._is_admin():
+            raise ApiError(403, "Only the admin account can arm live fire.")
+        self._json(200, set_livefire(id, self._body()))
 
     def api_presets(self, user):
         self._json(200, save_preset(user, self._body()) if self.command == "POST" else presets_info())

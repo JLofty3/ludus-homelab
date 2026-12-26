@@ -2216,6 +2216,24 @@
     }, "Shuffling"));
   }
 
+  // Live fire: arm a surprise CALDERA attack at a random time. Admin only, and only
+  // when the lab has CALDERA. Shows its state and, once caught, how long it took.
+  function livefireControl(labId, lf) {
+    if (!state.admin || !lf || !lf.available) return null;
+    const label = lf.status === "running" ? "Live fire: running now" : lf.on ? "Live fire: armed" : "Arm live fire";
+    const btn = h("button", { class: "btn btn-sm" + (lf.on ? " live-on" : ""), type: "button" }, icon("spark"), label);
+    btn.addEventListener("click", () => act(btn, async () => {
+      const r = await api("POST", `/api/labs/${encodeURIComponent(labId)}/livefire`, { on: !lf.on, window: lf.window || 4 });
+      toast(r.message);
+      location.hash = "#/missions/" + encodeURIComponent(labId);
+      route();
+    }, "Saving"));
+    const mine = (lf.detections || {})[state.user];
+    return h("span", { class: "livefire-wrap" }, btn,
+      mine ? h("span", { class: "muted small", text: `You caught the last one in ${mine} min.` })
+        : lf.on ? h("span", { class: "muted small", text: "No warning - watch your logs." }) : null);
+  }
+
   // The debrief: the whole attack path the lab contains, how each step is spotted and
   // how it's closed. Safe to read any time - it names techniques, not answers.
   function debriefPanel(steps) {
@@ -2305,7 +2323,7 @@
               h("p", { class: "muted small", text: d.done === d.total ? `Every mission in ${lab.id} solved.` : `${d.done} of ${d.total} solved in ${lab.id}` })),
             d.board.length > 1 ? h("ol", { class: "mission-board" }, d.board.map((r) => h("li", { class: r.user === state.user ? "me" : "" },
               h("span", { text: r.user }), h("b", { text: String(r.score) })))) : null,
-            h("div", { class: "mission-actions" }, reshuffleButton(lab.id))),
+            h("div", { class: "mission-actions" }, reshuffleButton(lab.id), livefireControl(lab.id, d.livefire))),
           ...tracks.map((t) => h("section", { class: "mission-track" }, h("h2", { text: t }),
             h("div", { class: "mission-grid" }, d.missions.filter((m) => m.track === t).map(card)))),
           d.debrief && d.debrief.length ? debriefPanel(d.debrief) : null].filter(Boolean));
@@ -2760,7 +2778,7 @@
     const label = (a) => ({ build: "Built", power_on: "Powered on", power_off: "Powered off",
       testing_start: "Started testing", testing_stop: "Stopped testing", redeploy: "Rebuilt", abort: "Aborted build",
       snapshot_create: "Took a snapshot", snapshot_revert: "Reverted a snapshot", delete: "Deleted lab",
-      auto_power_off: "Powered off automatically", health: "Server health changed", reshuffle: "Shuffled in new missions",
+      auto_power_off: "Powered off automatically", health: "Server health changed", reshuffle: "Shuffled in new missions", livefire: "Live fire started",
       reset_os_password: "Reset a password", reset_domain_password: "Reset a domain password",
       "reset:labs": "Deleted all labs", "reset:full": "Reset everything" })[a.action] || a.action;
     (async () => {

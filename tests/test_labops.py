@@ -856,6 +856,66 @@ class UpdateBadge(unittest.TestCase):
             self.assertEqual(server.latest_version(wait=True), "99.0.0", "a failed lookup must not hide a known update")
 
 
+class ServerLivefire(ServerCase):
+    def arm(self, **kw):
+        server.LABS.update(lambda d: d.update({LAB: {"state": "SUCCESS", "livefire": {"on": True, "window": 4, "detected": {}, **kw}}}))
+
+    def caldera(self, **routes):
+        def fake(url, method, path, body=None, timeout=8):
+            if path == "/api/v2/adversaries":
+                return routes.get("advs", [{"adversary_id": "a1", "name": "Hunter", "atomic_ordering": ["x"]}])
+            if method == "POST" and path == "/api/v2/operations":
+                return routes.get("op", {"id": "op1", "name": "live-fire"})
+            if path.startswith("/api/v2/operations/"):
+                return routes.get("report", {"state": "running", "chain": [{"ability": {"technique_id": "T1059"}}]})
+            return []
+        return mock.patch.object(server, "caldera_request", side_effect=fake)
+
+    def test_arming_needs_caldera(self):
+        with mock.patch.object(server, "_has_caldera", return_value=False):
+            with self.assertRaises(server.ApiError):
+                server.set_livefire(LAB, {"on": True})
+        with mock.patch.object(server, "_has_caldera", return_value=True):
+            server.set_livefire(LAB, {"on": True, "window": 2})
+            lf = self.entry()["livefire"]
+            self.assertTrue(lf["on"] and lf["next"] and lf["window"] == 2)
+            server.set_livefire(LAB, {"on": False})
+            self.assertNotIn("next", self.entry()["livefire"])
+
+    def test_it_fires_when_the_time_comes(self):
+        self.arm(next=time.time() - 1)
+        with self.caldera():
+            server.watch_once()
+        op = self.entry()["livefire"]["op"]
+        self.assertEqual(op["id"], "op1")
+        self.assertGreater(op["started"], 0)
+        # re-armed for later, not immediately
+        self.assertGreater(self.entry()["livefire"]["next"], time.time() + 3000)
+
+    def test_it_waits_until_its_time(self):
+        self.arm(next=time.time() + 9999)
+        with self.caldera():
+            server.watch_once()
+        self.assertIsNone(self.entry()["livefire"].get("op"))
+
+    def test_the_detection_mission_appears_and_scores(self):
+        self.arm(op={"id": "op1", "name": "live-fire", "started": time.time() - 600, "done": False})
+        ids = [m["id"] for m in server._missions(LAB)]
+        self.assertIn("livefire", ids)
+        with self.caldera(report={"state": "finished", "chain": [{"ability": {"technique_id": "T1021"}}]}):
+            miss = server.play_mission(LAB, "me", {"mission": "livefire", "do": "answer", "answer": "T1059"})
+            self.assertFalse(miss["correct"])
+            good = server.play_mission(LAB, "me", {"mission": "livefire", "do": "answer", "answer": "t1021"})
+            self.assertTrue(good["correct"])
+        detected = self.entry()["livefire"]["detected"]
+        self.assertIn("me", detected)
+        self.assertGreaterEqual(detected["me"], 9)   # ~10 minutes
+
+    def test_no_mission_before_anything_fires(self):
+        self.arm(next=time.time() + 100)
+        self.assertNotIn("livefire", [m["id"] for m in server._missions(LAB)])
+
+
 class ServerAlerts(ServerCase):
     def test_delivery(self):
         rec = Recorder()
