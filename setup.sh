@@ -22,13 +22,14 @@ WEB_PORT=8443
 MDNS_NAME=bastion.local   # friendly LAN hostname for the GUI (https://bastion.local:8443); change to taste
 WEB_UNIT=/etc/systemd/system/ludus-lab-web.service
 LUDUS_DIR=/opt/ludus
-# Roles for the security tooling add-ons.
+# Roles for the security tooling add-ons: Galaxy name|its GitHub repo|commit.
+# They come from Ansible Galaxy; the pinned commit is only used when it's down.
 GALAXY_ROLES=(
-  badsectorlabs.ludus_elastic_container
-  badsectorlabs.ludus_elastic_agent
-  geerlingguy.docker
-  aleemladha.wazuh_server_install
-  aleemladha.ludus_wazuh_agent
+  "badsectorlabs.ludus_elastic_container|badsectorlabs/ludus_elastic_container|e22865342ba73bb83bb0c82fc2d7f248e14632db"   # 1.2.3
+  "badsectorlabs.ludus_elastic_agent|badsectorlabs/ludus_elastic_agent|4ff4929ed00357a76aeae161c911335911b5524a"           # 1.3.4
+  "geerlingguy.docker|geerlingguy/ansible-role-docker|f845f0986d970a63dfe930d3ca276ada4665c18c"                            # 7.1.0, what the Elastic role asks for
+  "aleemladha.wazuh_server_install|aleemladha/wazuh_server_install|ca141a45ef01d82e66d91832b514a75c2fe6505a"
+  "aleemladha.ludus_wazuh_agent|aleemladha/ludus_wazuh_agent|462f9964011efaf8843841df84709c5b10080dc5"
 )
 # Galaxy collections needed by the add-on roles (GHOSTS server).
 GALAXY_COLLECTIONS=(
@@ -97,18 +98,77 @@ key_works() {
   LUDUS_API_KEY="$1" ludus templates list --json 2>/dev/null | grep -q '\['
 }
 
-# Install a Galaxy role or collection, idempotently. Ludus prints
-# "[ERROR] already installed" (and exits non-zero) when it's already there,
-# which is success for us, not a failure - so classify on the message and
-# never let it trip `set -e`. Always returns 0.
-galaxy_add() {  # $1 = role | collection, $2 = name
-  local kind="$1" name="$2" out rc=0
-  out="$(ludus ansible "$kind" add "$name" --global 2>&1)" || rc=$?
-  if grep -qiE 'already installed|installed successfully|successfully installed|added successfully' <<<"$out"; then
+# --- add-on roles (tests/test_setup_roles.sh runs this block on its own) ---
+# Names of the installed roles, one per line. Fails if Ludus couldn't be asked.
+installed_roles() {
+  ludus ansible role list --json 2>/dev/null | python3 -c '
+import json, sys
+try:
+    print("\n".join(r.get("name", "") for r in json.load(sys.stdin) or []))
+except (ValueError, AttributeError):
+    sys.exit(1)
+'
+}
+
+has_role() {   # captured first: `grep -q` on a pipe can stop the lister and look like a failure
+  local names
+  names="$(installed_roles)" || return 1
+  grep -qxF "$1" <<< "$names"
+}
+
+# Make sure every role in GALAXY_ROLES is installed: from Ansible Galaxy, or from
+# the same project on GitHub when Galaxy isn't answering. What counts is whether
+# the role is there afterwards, not what the install printed. Fills MISSING_ROLES.
+ensure_roles() {
+  local entry name repo commit
+  MISSING_ROLES=()
+  if ! installed_roles >/dev/null; then
+    warn "Couldn't list the installed roles, so they weren't checked."
+    MISSING_ROLES=("role list unavailable")
     return 0
   fi
-  if (( rc != 0 )) || grep -qiE '\[(error|fatal)\]' <<<"$out"; then
-    warn "Couldn't install $kind $name right now - re-run ./setup.sh later to retry."
+  for entry in "${GALAXY_ROLES[@]}"; do
+    IFS='|' read -r name repo commit <<< "$entry"
+    if has_role "$name"; then continue; fi
+    ludus ansible role add "$name" --global >/dev/null 2>&1 || true
+    if has_role "$name"; then
+      ok "Installed $name"
+      continue
+    fi
+    # The "url,version,name" form installs it under its Galaxy name.
+    ludus ansible role add "https://github.com/$repo/archive/$commit.tar.gz,,$name" --global >/dev/null 2>&1 || true
+    if has_role "$name"; then
+      ok "Installed $name from GitHub (Ansible Galaxy isn't answering)"
+    else
+      MISSING_ROLES+=("$name")
+    fi
+  done
+}
+
+# Re-register the catalogue, overwriting the installed copy of our own roles.
+# --force so updated role *code* actually lands. Without it, Ludus keeps a role
+# whose name hasn't changed (e.g. homelab_caldera) at its old task file, so fixes
+# to it silently never reach a deploy.
+# --no-deps so that stays limited to our own roles: ansible-galaxy deletes an
+# installed role *before* downloading its replacement, so forcing the Galaxy ones
+# too meant an update during a Galaxy outage removed working roles.
+# Older Ludus builds don't have one flag or the other, so step down.
+refresh_catalogue() {
+  ludus source add "$SOURCE_ID" --all --global --force --no-deps >/dev/null 2>&1 \
+    || ludus source add "$SOURCE_ID" --all --global --force >/dev/null 2>&1 \
+    || lud source add "$SOURCE_ID" --all --global
+}
+# --- end add-on roles ---
+
+# Install a Galaxy collection, idempotently. Ludus prints "[ERROR] already
+# installed" (and exits non-zero) when it's already there, which is success for
+# us - so classify on the message and never let it trip `set -e`.
+galaxy_add_collection() {
+  local name="$1" out rc=0
+  out="$(ludus ansible collection add "$name" --global 2>&1)" || rc=$?
+  grep -qiE 'already installed' <<<"$out" && return 0
+  if (( rc != 0 )) || grep -qiE '\[(error|fatal)\]|not installed' <<<"$out"; then
+    MISSING_COLLECTIONS+=("$name")
   fi
   return 0
 }
@@ -246,34 +306,20 @@ for entry in "${VENDORED_ROLES[@]}"; do
   fi
 done
 
+# The downloaded roles go first: the catalogue asks for them, and complains if they
+# aren't there yet.
+say "Checking the add-on roles"
+ensure_roles
 if ludus source list --json 2>/dev/null | grep -qE "\"sourceID\": *\"$SOURCE_ID\""; then
   lud source update "$SOURCE_ID" -d "$APP_DIR/source" --global
-  # --force so updated role *code* actually overwrites what's installed. Without
-  # it, Ludus keeps a role whose name hasn't changed (e.g. homelab_caldera) at its
-  # old task file, so fixes to that role silently never reach a deploy - the web
-  # app updates but range builds run stale role code. Fall back for older Ludus
-  # builds that don't accept --force on 'source add'.
-  ludus source add "$SOURCE_ID" --all --global --force >/dev/null 2>&1 \
-    || lud source add "$SOURCE_ID" --all --global
+  refresh_catalogue
 else
   lud source add -d "$APP_DIR/source" --id "$SOURCE_ID" --all --global
 fi
 ok "Catalogue installed: labs (AD, GOAD, Linux net, sandbox), services (Minecraft, Jellyfin, Samba) and the add-on roles"
 
-say "Installing the SIEM roles from Ansible Galaxy"
-installed_roles="$(ludus ansible role list --json 2>/dev/null | python3 -c '
-import json, sys
-try:
-    print("\n".join(r.get("name", "") for r in json.load(sys.stdin) or []))
-except ValueError:
-    pass
-' || true)"
-for role in "${GALAXY_ROLES[@]}"; do
-  if grep -qxF "$role" <<< "$installed_roles"; then
-    continue
-  fi
-  galaxy_add role "$role"
-done
+ensure_roles   # again, in case an older Ludus reinstalled them just now
+MISSING_COLLECTIONS=()
 installed_collections="$(ludus ansible collection list --json 2>/dev/null | python3 -c '
 import json, sys
 try:
@@ -291,9 +337,21 @@ for coll in "${GALAXY_COLLECTIONS[@]}"; do
   if grep -qxF "$coll" <<< "$installed_collections"; then
     continue
   fi
-  galaxy_add collection "$coll"
+  galaxy_add_collection "$coll"
 done
-ok "Add-on roles ready (Elastic, Wazuh, Velociraptor, GHOSTS, BadBlood)"
+# If something couldn't be fetched, say so and leave a note for lab-update, so
+# running the update again retries even when there's no newer version.
+SETUP_INCOMPLETE="$WEB_ETC/setup-incomplete"
+if (( ${#MISSING_ROLES[@]} + ${#MISSING_COLLECTIONS[@]} )); then
+  warn "Not installed: ${MISSING_ROLES[*]} ${MISSING_COLLECTIONS[*]}"
+  warn "The download site isn't answering. Labs that need these can't be built until they're in; everything else works."
+  warn "Try again later with: lab-update   (or Update now in the GUI)"
+  install -d "$WEB_ETC"
+  echo "${MISSING_ROLES[*]} ${MISSING_COLLECTIONS[*]}" > "$SETUP_INCOMPLETE"
+else
+  rm -f "$SETUP_INCOMPLETE"
+  ok "Add-on roles ready"
+fi
 
 if ludus blueprint list --json 2>/dev/null | grep -qE '"blueprintID": *"[^"]*/goad"'; then
   ok "GOAD blueprint already installed"

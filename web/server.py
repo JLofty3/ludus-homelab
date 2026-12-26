@@ -1097,7 +1097,7 @@ def build_lab(body):
                        missing_templates=[t for t, _ in missing])
     roles_missing = core.missing_roles(cfg)
     if roles_missing:
-        raise ApiError(409, "Some add-on roles aren't installed on the server. Re-run setup.sh, then try again: "
+        raise ApiError(409, "Some add-on roles aren't installed on the server. Press Update now on the Updates page to fetch them, then try again: "
                        + ", ".join(roles_missing))
     try:
         core.launch(cfg, range_id, name, extra["info"]["blueprint"], details["ram_profile"])

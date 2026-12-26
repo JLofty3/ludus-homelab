@@ -1273,7 +1273,7 @@
     const B = state.build;
     footer.replaceChildren();
     if (p.missing_roles.length) {
-      footer.append(h("div", { class: "notice bad", text: `These add-on roles aren't installed on the node: ${p.missing_roles.join(", ")}. Re-run setup.sh on the node, then reload this page.` }));
+      footer.append(h("div", { class: "notice bad", text: `These add-on roles aren't installed on the node: ${p.missing_roles.join(", ")}. Press Update now on the Updates page to fetch them, then come back here.` }));
     }
     const missing = p.missing_templates;
     const waiting = missing.filter((t) => t.state !== "building");

@@ -7,6 +7,8 @@ set -euo pipefail
 # setup.sh records the directory it was installed from here. If that's a Git
 # checkout, we pull and re-run setup; otherwise we explain how to switch to Git.
 SRC="__LAB_SRC_DIR__"
+# setup.sh leaves this behind when it couldn't download everything.
+INCOMPLETE="${LAB_SETUP_INCOMPLETE:-/etc/ludus-lab/setup-incomplete}"
 
 red()  { printf '\033[31m%s\033[0m\n' "$*" >&2; }
 info() { printf '\033[36m%s\033[0m\n' "$*"; }
@@ -34,6 +36,11 @@ if ! git merge --ff-only "origin/$branch" >/dev/null 2>&1; then
 fi
 after="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 
+if [[ "$before" == "$after" && -e "$INCOMPLETE" ]]; then
+  info "Already up to date ($after), but last time these couldn't be downloaded: $(cat "$INCOMPLETE")"
+  info "Trying again..."
+  exec ./setup.sh "$@"
+fi
 if [[ "$before" == "$after" ]]; then
   info "Already up to date ($after). Nothing to do."
   exit 0

@@ -19,11 +19,12 @@ step() {
 step "python syntax"   python3 -m py_compile lib/labcore.py lib/labops.py web/server.py web/mcp_server.py
 step "js syntax"       node --check web/static/app.js
 step "theme syntax"    node --check web/static/theme.js
-step "shell syntax"    bash -n setup.sh tools/bake-template.sh
+step "shell syntax"    bash -c 'for f in setup.sh lab-update tools/bake-template.sh; do bash -n "$f" || exit 1; done'
 step "range configs"   python3 tests/validate_range_configs.py
 step "unit tests"      python3 -m unittest tests.test_units
 step "lab features"    python3 -m unittest tests.test_labops
 step "lab powershell"  python3 -m unittest tests.test_ps_roles
+step "setup roles"     bash tests/test_setup_roles.sh
 step "bake template"   bash tests/test_bake_template.sh
 step "server smoke"    python3 tests/smoke_server.py
 
