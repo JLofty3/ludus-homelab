@@ -1764,13 +1764,18 @@
       }
       prevState = lab.state;
 
-      const hs = `${lab.id}|${lab.name}|${lab.state_label}|${lab.state}|${lab.number}|${lab.last}|${lab.testing}`;
+      const hs = `${lab.id}|${lab.name}|${lab.state_label}|${lab.state}|${lab.number}|${lab.last}|${lab.testing}|${lab.retrying}`;
       if (hs !== headSig) {
         headSig = hs;
         const built = when(lab.last);
+        // A failed deploy retries itself; say so, so an ERROR pill doesn't look like a dead end.
+        const retry = lab.retrying ? h("p", { class: "muted small retry-note" }, icon("refresh"),
+          lab.state === "ERROR" ? ` Build failed - retrying automatically (attempt ${lab.retrying + 1} of ${1 + 2})...`
+            : ` Retrying the build automatically (attempt ${lab.retrying + 1} of ${1 + 2})...`) : null;
         head.replaceChildren(
           h("div", {}, h("h2", {}, lab.id, lab.name ? h("span", { class: "name", text: lab.name }) : null),
-            h("p", { class: "muted small", text: `Network 10.${lab.number}.0.0/16.${built === "never" ? "" : ` Last built ${built}.`}${lab.testing ? " Testing mode is on." : ""}` })),
+            h("p", { class: "muted small", text: `Network 10.${lab.number}.0.0/16.${built === "never" ? "" : ` Last built ${built}.`}${lab.testing ? " Testing mode is on." : ""}` }),
+            retry),
           h("span", { class: `pill pill-${lab.state.split(" ")[0]}`, text: lab.state_label }));
       }
 

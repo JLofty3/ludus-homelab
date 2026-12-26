@@ -492,6 +492,9 @@ class ServerCase(unittest.TestCase):
     def entry(self):
         return server.LABS.read().get(LAB) or {}
 
+    def entry_state_deploying(self):
+        server.LABS.update(lambda d: server._lab_entry(d, LAB).__setitem__("state", "DEPLOYING"))
+
 
 class GuestCommands(unittest.TestCase):
     def test_proxmox_gets_the_command_as_a_list(self):
@@ -561,11 +564,35 @@ class ServerCheck(ServerCase):
         server.watch_once()
         self.wait_for(lambda: self.alerts, "the alert")
 
+    def test_a_failed_build_retries_itself_then_gives_up(self):
+        with mock.patch.object(server, "BUILD_RETRY_DELAY", 0):
+            # first failure -> schedules a retry (a redeploy), no "failed" alert yet
+            server.LABS.update(lambda d: d.update({LAB: {"state": "DEPLOYING"}}))
+            self.range["rangeState"] = "ERROR"
+            server.watch_once()
+            self.wait_for(lambda: any(r[:2] == ["range", "deploy"] for r in self.ran), "the auto-redeploy")
+            self.assertEqual(self.entry()["build_retries"], 1)
+            self.assertEqual([a for a in self.alerts if "failed" in a[1]], [])
+            # keep failing: after the cap it gives up and tells you
+            for _ in range(5):
+                self.entry_state_deploying()
+                self.range["rangeState"] = "ERROR"
+                server.watch_once()
+                time.sleep(0.05)
+            self.assertLessEqual(self.entry()["build_retries"], server.MAX_BUILD_RETRIES)
+            self.assertTrue(any("failed to build" in a[1] for a in self.alerts))
+
+    def test_a_user_rebuild_resets_the_retry_budget(self):
+        server.LABS.update(lambda d: d.update({LAB: {"state": "ERROR", "build_retries": 2}}))
+        with mock.patch.object(server, "job_status"):
+            server.lab_action(LAB, {"action": "redeploy"})
+        self.assertIsNone(self.entry().get("build_retries"))
+
     def test_failed_build_is_announced(self):
-        server.LABS.update(lambda d: d.update({LAB: {"state": "DEPLOYING"}}))
+        server.LABS.update(lambda d: d.update({LAB: {"state": "DEPLOYING", "build_retries": server.MAX_BUILD_RETRIES}}))
         self.range["rangeState"] = "ERROR"
         server.watch_once()
-        self.assertEqual(self.alerts[0][1:], (f"{LAB} failed to build", "Open the lab and press Show build errors to see why.", True))
+        self.assertTrue(any("failed to build" in a[1] for a in self.alerts))
 
     def test_already_built_labs_stay_quiet(self):
         server.watch_once()

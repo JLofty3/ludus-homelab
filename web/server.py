@@ -1643,6 +1643,7 @@ def reshuffle_lab(lab_id, user):
         e.pop("missions", None)
         e.pop("remediated", None)
         e.pop("check", None)
+        e.pop("build_retries", None)
         e["state"] = "DEPLOYING"
     LABS.update(wipe)
     CACHE.drop("ranges", "missions")
@@ -1787,7 +1788,8 @@ def lab_extras(lab_id, user):
     return {"check": check_info(lab_id, entry), "power": power_info(lab_id, entry, r.get("rangeState"), on),
             "missions": {k: mine[k] for k in ("done", "total", "score", "max")}, "can_save": bool(entry.get("recipe")),
             "can_reshuffle": bool(missions) and (r.get("rangeState") or "") != "DEPLOYING",
-            "livefire": livefire_info(lab_id, entry)}
+            "livefire": livefire_info(lab_id, entry),
+            "retrying": int(entry.get("build_retries") or 0) if (r.get("rangeState") or "") in ("ERROR", "DEPLOYING") else 0}
 
 
 # ---- alerts
@@ -1993,6 +1995,41 @@ _GONE = {}
 
 
 CLEAN_SNAPSHOT = "clean-build"
+MAX_BUILD_RETRIES = 2       # AD deploys often just need the DC to reboot and the roles re-run
+BUILD_RETRY_DELAY = 150     # give the DC a couple of minutes to finish rebooting first
+
+
+def _maybe_retry_build(lab_id):
+    """A deploy failed. These are usually transient - a DC that needs a reboot to finish
+    promoting, or a VM that wasn't up when Ansible reached it - and Ludus is built to be
+    re-run, so BASTION redeploys by itself instead of making you press Rebuild. It gives
+    up (and tells you) after a couple of tries, so a real misconfiguration still surfaces."""
+    tries = int((LABS.read().get(lab_id) or {}).get("build_retries") or 0)
+    if tries >= MAX_BUILD_RETRIES:
+        send_alert("builds", f"{lab_id} failed to build",
+                   f"It failed {tries + 1} times, even after retrying. Open the lab and press Show build errors.",
+                   bad=True, page=_lab_page(lab_id))
+        record_activity("BASTION", "redeploy", lab_id, False, f"Build still failing after {tries} automatic retries.")
+        return
+    LABS.update(lambda d: _lab_entry(d, lab_id).__setitem__("build_retries", tries + 1))
+
+    def work():
+        time.sleep(BUILD_RETRY_DELAY)
+        try:   # only if it's still failed - the user may have stepped in
+            listed = core.ludus_json("range", "list", "all")
+            cur = next((x for x in listed if x.get("rangeID") == lab_id), None) if isinstance(listed, list) else None
+        except core.LudusError:
+            cur = None
+        if not cur or (cur.get("rangeState") or "") != "ERROR":
+            return
+        try:
+            core.run(["range", "deploy", "-r", lab_id], 120)
+            record_activity("BASTION", "redeploy", lab_id, True, f"Build failed; retrying automatically (attempt {tries + 2}).")
+        except core.LudusError as exc:
+            record_activity("BASTION", "redeploy", lab_id, False, str(exc))
+        finally:
+            CACHE.drop("ranges")
+    threading.Thread(target=work, daemon=True).start()
 
 
 def _auto_snapshot(lab_id):
@@ -2019,7 +2056,7 @@ def _auto_snapshot(lab_id):
 def _build_finished(lab_id, state):
     if state == "SUCCESS":
         def report(result, error):
-            LABS.update(lambda d: (d.get(lab_id) or {}).pop("check_due", None))
+            LABS.update(lambda d: [(d.get(lab_id) or {}).pop("check_due", None), (d.get(lab_id) or {}).pop("build_retries", None)])
             if not result:
                 send_alert("builds", f"{lab_id} is built", f"The lab check couldn't run: {error}", bad=True, page=_lab_page(lab_id))
             elif result["failed"]:
@@ -2061,7 +2098,10 @@ def watch_once():
             LABS.update(_mark)
             if entry.get("state") == "DEPLOYING":
                 CACHE.drop("ranges", "missions")
-                _build_finished(lab_id, state)
+                if state == "ERROR":
+                    _maybe_retry_build(lab_id)   # self-heal a transient deploy failure
+                else:
+                    _build_finished(lab_id, state)
         elif entry.get("check_due") and state == "SUCCESS" and lab_id not in _CHECKS:
             _build_finished(lab_id, state)
         try:
@@ -2197,11 +2237,13 @@ def lab_action(lab_id, body):
         "power_off": (["power", "off", "-n", "all", "-r", lab_id], 300),
         "testing_start": (["testing", "start", "-r", lab_id], 1800),
         "testing_stop": (["testing", "stop", "-r", lab_id], 1800),
-        "redeploy": (["range", "deploy", "-r", lab_id], 120),
+        "redeploy": (["range", "deploy", "-r", lab_id], 120),   # note: build_retries reset below
         "abort": (["range", "abort", "-r", lab_id], 120),
     }
     if action in simple:
         args, timeout = simple[action]
+        if action == "redeploy":   # you asked for it by hand: reset the automatic-retry budget
+            LABS.update(lambda d: (d.get(lab_id) or {}).pop("build_retries", None))
     elif action == "snapshot_create":
         name = str(body.get("name") or "")
         problem = core.valid_snapshot_name(name)

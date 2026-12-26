@@ -1172,3 +1172,7 @@ a.nmi-v { color: var(--accent-strong); }
 .btn.live-on { border-color: var(--bad); color: var(--bad); }
 .btn.live-on .ico { color: var(--bad); }
 .mission-track h2 { position: relative; }
+
+/* ---------- build auto-retry notice ---------- */
+.retry-note { display: flex; align-items: center; gap: 6px; color: var(--warn); margin-top: 4px; }
+.retry-note .ico { width: 14px; height: 14px; }
