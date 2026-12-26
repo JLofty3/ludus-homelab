@@ -21,6 +21,7 @@ step "js syntax"       node --check web/static/app.js
 step "shell syntax"    bash -n setup.sh tools/bake-template.sh
 step "range configs"   python3 tests/validate_range_configs.py
 step "unit tests"      python3 -m unittest tests.test_units
+step "lab powershell"  python3 -m unittest tests.test_ps_roles
 step "bake template"   bash tests/test_bake_template.sh
 step "server smoke"    python3 tests/smoke_server.py
 

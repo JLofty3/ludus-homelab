@@ -515,7 +515,9 @@ server with a stubbed Ludus and exercises auth, same-origin, the catalogue-refre
 state machine and the request-body handling (`tests/smoke_server.py`), and a
 browser smoke test that loads the key views and fails on any page error
 (`tests/smoke_ui.js`, needs Playwright + Chrome — skipped cleanly if absent). No
-Ludus, Proxmox or network access is required. Run it before every commit.
+Ludus, Proxmox or network access is required. `tests/test_ps_roles.py` runs the
+active-directory script against a small fake AD (needs `pwsh`, skipped if absent).
+Run it before every commit.
 
 ## Adversary emulation (the detection lab)
 
