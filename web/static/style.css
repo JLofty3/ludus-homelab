@@ -571,6 +571,22 @@ kbd { font-family: ui-monospace, "Consolas", monospace; font-size: 0.8rem; paddi
 .theme-toggle button + button { border-left: 1px solid var(--line); }
 .theme-toggle button[aria-pressed="true"] { background: linear-gradient(180deg, var(--accent-strong), var(--accent)); color: var(--accent-ink); }
 
+/* Accent-colour picker */
+.accent-wrap { position: relative; display: inline-flex; }
+.accent-btn { width: 36px; height: 34px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--sunk); color: var(--ink-2); cursor: pointer; box-shadow: var(--shadow-1); transition: color 0.14s, border-color 0.14s; }
+.accent-btn:hover, .accent-btn[aria-expanded="true"] { color: var(--accent); border-color: color-mix(in oklab, var(--accent) 50%, var(--line)); }
+.accent-btn .ico { color: var(--accent); }
+.accent-pop { position: absolute; top: calc(100% + 8px); right: 0; z-index: 60; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-solid); box-shadow: var(--shadow-pop); display: grid; gap: 10px; }
+.swatch-grid { display: grid; grid-template-columns: repeat(4, 30px); gap: 8px; }
+.swatch { width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--line-soft); cursor: pointer; padding: 0; box-shadow: var(--shadow-1); transition: transform 0.1s, border-color 0.12s; }
+.swatch:hover { transform: scale(1.1); }
+.swatch[aria-pressed="true"] { border-color: var(--ink); box-shadow: 0 0 0 2px var(--accent-wash), var(--shadow-1); }
+.accent-custom { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 8px; border-top: 1px solid var(--line-soft); font-size: 13px; color: var(--ink-2); }
+.accent-custom.active { color: var(--accent); }
+.accent-color { width: 40px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--sunk); cursor: pointer; }
+.accent-color::-webkit-color-swatch-wrapper { padding: 2px; }
+.accent-color::-webkit-color-swatch { border: 0; border-radius: 4px; }
+
 /* ---------- host meters (top bar) ---------- */
 .host-meters { display: flex; gap: 12px 18px; flex-wrap: wrap; align-items: center; margin-left: auto; }
 .host-mem, .host-stat { display: flex; align-items: center; gap: 8px; font-size: 0.82rem; color: var(--ink-2); white-space: nowrap; }
@@ -666,7 +682,8 @@ kbd { font-family: ui-monospace, "Consolas", monospace; font-size: 0.8rem; paddi
     margin: 0 -16px; padding: 2px 16px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
   .nav::-webkit-scrollbar { display: none; }
   .nav a { flex: none; }
-  .theme-toggle { order: 2; margin-left: auto; }
+  .accent-wrap { order: 2; margin-left: auto; }
+  .theme-toggle { order: 2; }
   .who { order: 2; }
   .who-name { display: none; }
   main { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right));

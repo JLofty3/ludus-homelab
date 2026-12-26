@@ -69,6 +69,7 @@
     stack: [["ellipse", { cx: 12, cy: 6, rx: 8, ry: 3 }], ["path", { d: "M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6" }]],
     connect: [["path", { d: "M9 15l-3 3a2.8 2.8 0 01-4-4l3-3M15 9l3-3a2.8 2.8 0 014 4l-3 3M9.5 9.5l5 5" }]],
     key: [["circle", { cx: 8, cy: 12, r: 4 }], ["path", { d: "M11.5 12H21M18 12v3M21 12v2.5" }]],
+    palette: [["path", { d: "M12 3C12 3 6 10 6 14.5a6 6 0 0 0 12 0C18 10 12 3 12 3Z" }]],
     cpu: [["rect", { x: 6, y: 6, width: 12, height: 12, rx: 1.5 }], ["path", { d: "M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2" }]],
     clock: [["circle", { cx: 12, cy: 12, r: 9 }], ["path", { d: "M12 7v5l3.5 2" }]],
     download: [["path", { d: "M12 3v12M7 11l5 5 5-5" }], ["path", { d: "M4 20h16" }]],
@@ -236,6 +237,8 @@
   function setTheme(mode) {
     try { localStorage.setItem("lab-theme", mode); } catch { /* private mode */ }
     applyTheme(mode);
+    // The accent shades differ per theme, so re-derive them for the new theme.
+    if (window.LabTheme) LabTheme.applyAccent(LabTheme.accentPref());
     const row = document.getElementById("theme-toggle");
     if (row) for (const b of row.children) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
   }
@@ -245,6 +248,61 @@
       "aria-label": label, "aria-pressed": String(pref === mode), onclick: () => setTheme(mode) }, icon(ic));
     return h("div", { class: "theme-toggle", id: "theme-toggle", role: "group", "aria-label": "Colour theme" },
       btn("light", "sun", "Light"), btn("auto", "auto", "Match system"), btn("dark", "moon", "Dark"));
+  }
+
+  // Accent-colour picker: a palette button that opens a popover of preset swatches
+  // plus a custom colour input. Persistence + the actual recolour live in theme.js
+  // (window.LabTheme); this is just the UI.
+  function accentPicker() {
+    if (!window.LabTheme) return null;
+    const theme = LabTheme.currentTheme();
+    const palettes = LabTheme.PALETTES;
+    const wrap = h("div", { class: "accent-wrap" });
+    const btn = h("button", { class: "accent-btn", type: "button", "aria-haspopup": "true",
+      "aria-expanded": "false", title: "Accent colour", "aria-label": "Accent colour" }, icon("palette"));
+    const pop = h("div", { class: "accent-pop", role: "menu" });
+    pop.hidden = true;
+    const grid = h("div", { class: "swatch-grid" });
+
+    const colorInput = h("input", { type: "color", class: "accent-color", "aria-label": "Custom accent colour" });
+    const custom = h("label", { class: "accent-custom" }, h("span", { text: "Custom" }), colorInput);
+
+    const markActive = () => {
+      const cur = LabTheme.accentPref();
+      for (const s of grid.children) s.setAttribute("aria-pressed", String(s.dataset.key === cur));
+      custom.classList.toggle("active", typeof cur === "string" && cur.indexOf("custom:") === 0);
+    };
+
+    for (const key of Object.keys(palettes)) {
+      const sw = h("button", { class: "swatch", type: "button", "data-key": key,
+        title: palettes[key].name, "aria-label": palettes[key].name });
+      sw.style.background = palettes[key][theme][0];
+      sw.addEventListener("click", () => { LabTheme.setAccent(key); markActive(); close(); });
+      grid.appendChild(sw);
+    }
+
+    const pref = LabTheme.accentPref();
+    colorInput.value = pref.indexOf("custom:") === 0 ? pref.slice(7)
+      : (palettes[pref] ? palettes[pref][theme][0] : palettes[LabTheme.DEFAULT][theme][0]);
+    colorInput.addEventListener("input", () => { LabTheme.setAccent("custom:" + colorInput.value); markActive(); });
+
+    pop.append(grid, custom);
+    wrap.append(btn, pop);
+
+    let open = false;
+    const onDocDown = (e) => { if (!wrap.contains(e.target)) close(); };
+    const onKey = (e) => { if (e.key === "Escape") { close(); btn.focus(); } };
+    function openPop() {
+      open = true; pop.hidden = false; btn.setAttribute("aria-expanded", "true"); markActive();
+      document.addEventListener("pointerdown", onDocDown); document.addEventListener("keydown", onKey);
+    }
+    function close() {
+      if (!open) return;
+      open = false; pop.hidden = true; btn.setAttribute("aria-expanded", "false");
+      document.removeEventListener("pointerdown", onDocDown); document.removeEventListener("keydown", onKey);
+    }
+    btn.addEventListener("click", () => (open ? close() : openPop()));
+    return wrap;
   }
   applyTheme(themePref());
 
@@ -491,6 +549,7 @@
         link("#/updates", "Updates", "updates", "download"),
         link("#/about", "About", "about", "info")),
       h("div", { class: "host-meters" }, cpuMeter, memMeter, diskMeter, vmStat, upStat, healthDot),
+      accentPicker(),
       themeToggle(),
       h("div", { class: "who" }, h("span", { class: "who-name", text: state.user }),
         h("button", { class: "btn btn-quiet", type: "button", text: "Sign out", onclick: signOut })),

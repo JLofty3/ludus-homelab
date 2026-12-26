@@ -425,6 +425,11 @@ still run at deploy time, since they depend on values only known then.)
   `journalctl -u ludus-lab-web`.
 - It has a light/dark theme toggle (top-right, remembered per browser) and
   follows your system theme by default.
+- Next to the theme toggle, the **accent-colour picker** (the droplet) recolours
+  the whole GUI — seven presets (ice, crimson, ember, viridian, aqua, violet,
+  magenta) plus a custom colour. Handy for matching a team or kit colour (an
+  all-red setup, say). Semantic colours (success/error/warning) stay put so
+  they're always readable. Remembered per browser.
 - The **Updates** page has a **Refresh catalogue** button (pulls the latest
   template and blueprint definitions, with live per-source progress), a
   **System health** panel (NIC errors, memory, disk and load - the topbar shows

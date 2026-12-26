@@ -15,8 +15,12 @@
 
   function readColours() {
     const cs = getComputedStyle(document.documentElement);
-    accent = parseColour(cs.getPropertyValue("--accent")) || accent;
-    violet = parseColour(cs.getPropertyValue("--cable-3")) || violet;
+    const a = parseColour(cs.getPropertyValue("--accent"));
+    const v = parseColour(cs.getPropertyValue("--cable-3"));
+    // Mutate in place so existing nodes (which hold these arrays by reference)
+    // recolour too, not just lines and new nodes.
+    if (a) accent.splice(0, 3, a[0], a[1], a[2]);
+    if (v) violet.splice(0, 3, v[0], v[1], v[2]);
   }
   // Accept #rgb/#rrggbb; anything else keeps the last good colour.
   function parseColour(s) {
@@ -121,4 +125,6 @@
   reduce.addEventListener?.("change", () => { stop(); start(); });
   // Re-sample palette when the theme toggle flips data-theme.
   new MutationObserver(() => { readColours(); }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  // Re-sample when the accent colour changes (theme.js sets CSS vars, not data-theme).
+  window.addEventListener("lab-accent", () => { readColours(); stop(); start(); });
 })();

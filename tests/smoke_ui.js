@@ -178,6 +178,19 @@ async function step(name, page, fn) {
     await p.waitForSelector(".conn-banner.up", { timeout: 6000 });
   });
 
+  await step("accent picker recolours + persists", p, async () => {
+    await p.goto(`${BASE}/static/index.html#/labs`, { waitUntil: "networkidle" });
+    await p.waitForSelector(".accent-btn", { timeout: 5000 });
+    const before = await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim());
+    await p.click(".accent-btn");
+    await p.waitForSelector(".accent-pop:not([hidden])", { timeout: 3000 });
+    await p.click('.swatch[data-key="crimson"]');
+    await p.waitForFunction(() => localStorage.getItem("lab-accent") === "crimson", null, { timeout: 3000 });
+    const after = await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim());
+    if (after === before) throw new Error("accent did not change after picking a swatch");
+    await p.evaluate(() => { try { localStorage.removeItem("lab-accent"); } catch {} });   // don't leave it recoloured
+  });
+
   await b.close();
   if (fails.length) { console.log("\nFAIL:\n  " + fails.join("\n  ")); process.exit(1); }
   console.log("\nPASS");
