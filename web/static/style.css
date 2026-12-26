@@ -1138,3 +1138,15 @@ a.nmi-v { color: var(--accent-strong); }
 
 /* Slots on a lab's page that are empty most of the time shouldn't leave a gap. */
 .detail > div:empty { display: none; }
+
+/* ---------- mission difficulty ---------- */
+.mission-step .step-head { border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+.mission-step .step-head .ico { color: var(--accent); width: 22px; height: 22px; }
+.mission-blurb { margin: 4px 0 0; min-height: 1.2em; }
+.diff-pill { margin-left: 12px; font-family: var(--display); font-weight: 700; font-size: 0.72rem; letter-spacing: 0.06em;
+  text-transform: uppercase; padding: 3px 10px; border-radius: 999px; border: 1px solid currentColor; vertical-align: middle; }
+.diff-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin: 0 6px; background: currentColor; vertical-align: middle; }
+.diff-easy { color: var(--ok); }
+.diff-medium { color: var(--accent-strong); }
+.diff-hard { color: var(--warn); }
+.diff-expert { color: var(--bad); }

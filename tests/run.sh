@@ -16,7 +16,7 @@ step() {
   if "$@"; then echo "--- $name: OK"; else echo "--- $name: FAIL"; fails=$((fails + 1)); fi
 }
 
-step "python syntax"   python3 -m py_compile lib/labcore.py lib/labops.py web/server.py web/mcp_server.py
+step "python syntax"   python3 -m py_compile lib/labcore.py lib/labops.py lib/labscenario.py web/server.py web/mcp_server.py
 step "js syntax"       node --check web/static/app.js
 step "theme syntax"    node --check web/static/theme.js
 step "shell syntax"    bash -c 'for f in setup.sh lab-update tools/bake-template.sh; do bash -n "$f" || exit 1; done'

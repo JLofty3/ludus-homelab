@@ -973,6 +973,7 @@ def catalog_payload():
         apps.append({"key": a["key"], "name": a["name"], "cat": a["cat"], "os": fams})
     return {"labs": labs, "addons": core.ADDONS, "dfir_field": core.DFIR_FIELD,
             "catalogs": catalogs, "apps": apps, "app_categories": core.APP_CATEGORIES,
+            "difficulties": ops.scn.difficulties(), "default_difficulty": ops.scn.DEFAULT_DIFFICULTY,
             "timezone": core.host_timezone()}
 
 
@@ -1006,11 +1007,15 @@ def compose(body):
         if dfir_template not in [t for _, t in core.OS_CATALOGS["windows_any"]]:
             raise ApiError(400, "DFIR workstation version: pick one of the listed versions.")
     profile = "lean" if body.get("ram_profile") == "lean" else "standard"
+    difficulty = ops.scn.valid_difficulty(body.get("mission_difficulty"))
     try:
-        cfg, details = core.build_lab_config(bp_id, base, options, addons, dfir_template, profile)
+        cfg, details = core.build_lab_config(bp_id, base, options, addons, dfir_template, profile, difficulty=difficulty)
     except ValueError as exc:
         raise ApiError(400, str(exc))
-    return cfg, details, {"info": info, "addons": addons, "profile": profile, "addon_na": na, "schema": schema}
+    # A domain is what makes missions (and the difficulty choice) meaningful.
+    has_domain = any(core.is_dc(v) and (v.get("domain") or {}).get("role") == "primary-dc" for v in core.vms(cfg))
+    return cfg, details, {"info": info, "addons": addons, "profile": profile, "addon_na": na, "schema": schema,
+                          "difficulty": difficulty, "has_missions": has_domain}
 
 
 def lane_label(bp_id, vlan, members, tools_vlan):
@@ -1069,6 +1074,8 @@ def plan_payload(body):
         "default_name": extra["info"]["title"],
         "timezone": (cfg.get("defaults") or {}).get("timezone"),
         "estimate": build_estimate(cfg, states),
+        "has_missions": extra["has_missions"],
+        "difficulty": extra["difficulty"],
     }
 
 
@@ -1438,6 +1445,7 @@ def missions_info(lab_id, user, missions=None):
     players = entry.get("missions") or {}
     view = ops.mission_view(missions, players.get(user) or {}, ops.score_board(missions, players))
     view["lab"] = lab_id
+    view["difficulty"] = ops.lab_difficulty(_lab_config(lab_id))
     bad = [r["label"] for r in ((entry.get("check") or {}).get("results") or [])
            if r["status"] == "fail" and r["label"] in ("People and departments", "Planted weaknesses")]
     view["broken"] = bad
@@ -1459,8 +1467,12 @@ def missions_overview(user):
             continue
         rec = ((state.get(lab_id) or {}).get("missions") or {}).get(user) or {}
         view = ops.mission_view(missions, rec, [])
+        try:
+            difficulty = ops.lab_difficulty(_lab_config(lab_id))
+        except ApiError:
+            difficulty = None
         out.append({"id": lab_id, "name": r.get("name") or "", "ready": r.get("rangeState") == "SUCCESS",
-                    **{k: view[k] for k in ("done", "total", "score", "max")}})
+                    "difficulty": difficulty, **{k: view[k] for k in ("done", "total", "score", "max")}})
     return {"labs": out}
 
 
@@ -1473,13 +1485,15 @@ def _operations(lab_id):
 def _live_answer(lab_id, mission, answer):
     """(solved, what to say) for a mission that's checked against the lab itself."""
     if mission["live"] == "owned":
-        plan = ops.domain_plan(_lab_config(lab_id))
-        name = str(plan["vm"].get("vm_name", "")).replace("{{ range_id }}", lab_id)
+        dom = ops.scenario_for(_lab_config(lab_id))
+        if not dom:
+            raise ApiError(409, "This lab has no domain to check.")
+        name = str(dom[0].get("vm_name", "")).replace("{{ range_id }}", lab_id)
         dc = next((v for v in lab_detail(lab_id)["vms"] if v["name"] == name), None)
         if not dc or not dc["on"]:
             raise ApiError(409, "The domain controller is off, so I can't look. Power the lab on first.")
         try:
-            code, out, err = PROBE.guest(dc["id"], ops.powershell(ops.owned_probe()))
+            code, out, err = PROBE.guest(dc["id"], ops.powershell(ops.owned_probe(mission["owned_target"])))
         except ProxmoxError as exc:
             raise ApiError(502, f"Couldn't look on the domain controller: {exc}")
         return "owned" in out.lower(), f"The description is still \"{out.strip()[:80] or 'empty'}\"."

@@ -34,10 +34,12 @@ def base_config(suffix):
         return yaml.safe_load(fh)
 
 
-def config(suffix="detection-lab", options=None, addons=("caldera",)):
+def config(suffix="detection-lab", options=None, addons=("caldera",), difficulty="easy", seed=7):
     base = base_config(suffix)
     schema = core.lab_schema("src/" + suffix, base)
-    cfg, _ = core.build_lab_config("src/" + suffix, base, core.validate_options(schema, options or {}), addons=list(addons))
+    cfg, _ = core.build_lab_config("src/" + suffix, base, core.validate_options(schema, options or {}),
+                                   addons=list(addons), difficulty=difficulty)
+    core.finalize_scenarios(cfg, seed=seed)   # bake the random scenario, as a real build would
     return cfg
 
 
@@ -59,7 +61,12 @@ class HealthyLab:
         self.by_id = {m["id"]: v for m in lab["vms"] if not m["router"]
                       for v in core.vms(cfg) if v["vm_name"].replace("{{ range_id }}", LAB) == m["name"]}
         self.stopped, self.untrusted, self.unjoined = {}, set(), set()
-        self.domain = {"people": 25, "departments": 5, "spn": True, "nopreauth": True, "control": True}
+        dom = ops.scenario_for(cfg)
+        self.scenario = dom[1] if dom else {"users": [], "groups": [], "weaknesses": []}
+        self.people = len(self.scenario["users"])
+        self.depts = len(self.scenario["groups"])
+        self.weak = {w["type"]: True for w in self.scenario["weaknesses"]}   # everything planted
+        self.owned = ""   # what the genericall-target account's description says
         self.hosts = [v["hostname"] for v in core.vms(cfg)]
         self.cpu_use, self.sessions, self.tty = 0.02, "", "quiet"
 
@@ -86,8 +93,10 @@ class HealthyLab:
         script = ops.base64.b64decode(command[-1]).decode("utf-16-le")
         if "quser" in script:
             return 0, self.sessions, ""
-        if "Get-Acl" in script:
-            return 0, json.dumps(self.domain), ""
+        if "Get-ADDomain" in script:   # the domain probe
+            return 0, json.dumps({"people": self.people, "departments": self.depts, "weak": self.weak}), ""
+        if "Description).Description" in script:   # the owned probe
+            return 0, self.owned, ""
         joined = vmid not in self.unjoined
         return 0, "noise\n" + json.dumps({
             "domain": (vm.get("domain") or {}).get("fqdn", "") if joined else "", "trust": vmid not in self.untrusted,
@@ -141,11 +150,11 @@ class LabCheck(unittest.TestCase):
             self.assertEqual(found, [f"10.7.{server_vm['vlan']}.{server_vm['ip_last_octet']}"], suffix)
 
     def test_empty_domain_is_caught(self):
-        self.probe.domain = {"people": 0, "departments": 0, "spn": False, "nopreauth": False, "control": False}
+        self.probe.people, self.probe.depts, self.probe.weak = 0, 0, {}
         report, by = self.run_it()
         self.assertEqual(report["status"], "fail")
-        self.assertEqual(by["People and departments"]["detail"], "0 of 25 people in 0 of 5 departments")
-        self.assertIn("service account", by["Planted weaknesses"]["detail"])
+        self.assertTrue(by["People and departments"]["detail"].startswith("0 of "))
+        self.assertTrue(by["Planted weaknesses"]["detail"].startswith("Missing:"))
 
     def test_quiet_siem_is_caught(self):
         self.probe.hosts = [h for h in self.probe.hosts if not h.upper().startswith("DC")]
@@ -187,7 +196,7 @@ class LabCheck(unittest.TestCase):
         self.assertIn("Was never created", details)
 
     def test_problems_come_first_and_progress_ends(self):
-        self.probe.domain["people"] = 3
+        self.probe.people = 3
         seen = []
         results = ops.run_check(LAB, self.lab, self.cfg, self.probe, lambda d, t: seen.append((d, t)))
         domain = [r["status"] for r in results if r["group"] == "Domain"]
@@ -196,10 +205,16 @@ class LabCheck(unittest.TestCase):
         self.assertEqual(seen[-1][0], seen[-1][1])
 
     def test_answers_are_never_in_the_report(self):
-        self.probe.domain = {"people": 25, "departments": 5, "spn": False, "nopreauth": False, "control": False}
+        # Even with every weakness missing (so the check spells out what's wrong), the
+        # report must never name an account, a who or a password - that's a mission answer.
+        self.probe.weak = {}
         text = json.dumps(self.run_it()[0]).lower()
-        for secret in (ops.AD_SERVICE, ops.AD_NO_PREAUTH, ops.AD_CONTROLLER, ops.AD_PASSWORD.lower()):
-            self.assertNotIn(secret, text)
+        secrets_ = set()
+        for w in self.probe.scenario["weaknesses"]:
+            secrets_ |= {str(w.get(k, "")).lower() for k in ("account", "who", "over", "password")}
+        for secret in secrets_:
+            if len(secret) > 3:
+                self.assertNotIn(secret, text, secret)
 
 
 class Missions(unittest.TestCase):
@@ -232,11 +247,13 @@ class Missions(unittest.TestCase):
                 self.assertNotIn(hint.lower(), text)
 
     def test_answers_as_people_type_them(self):
-        self.assertTrue(ops.answer_ok(self.by["odd-one"], "BLACKICE\\svc-sql"))
-        self.assertTrue(ops.answer_ok(self.by["odd-one"], " SVC-SQL@blackice.net "))
+        acct = self.by["odd-one"]["answers"][0]
+        self.assertTrue(ops.answer_ok(self.by["odd-one"], f"RANGE\\{acct}"))
+        self.assertTrue(ops.answer_ok(self.by["odd-one"], f" {acct.upper()}@range.lab "))
         self.assertFalse(ops.answer_ok(self.by["odd-one"], "krbtgt"))
-        self.assertTrue(ops.answer_ok(self.by["crack"], "Password123!"))
-        self.assertFalse(ops.answer_ok(self.by["crack"], "password123!"))
+        pw = self.by["crack"]["answers"][0]
+        self.assertTrue(ops.answer_ok(self.by["crack"], pw))
+        self.assertFalse(ops.answer_ok(self.by["crack"], pw.lower()) and pw.lower() != pw)
         self.assertTrue(ops.answer_ok(self.by["ticket-trail"], "Event ID 4769"))
         for m in self.missions:
             if not m["live"]:
@@ -252,6 +269,16 @@ class Missions(unittest.TestCase):
     def test_hints_cost_points(self):
         m = self.by["crack"]
         self.assertEqual([ops.earned(m, n) for n in (0, 1, 3, 9)], [200, 160, 80, 40])
+
+    def test_difficulty_changes_the_lab(self):
+        easy = ops.missions_for(config("ad-basic", addons=(), difficulty="easy", seed=1))
+        expert = ops.missions_for(config("ad-basic", addons=(), difficulty="expert", seed=1))
+        self.assertGreater(len(expert), len(easy))                 # more weaknesses at expert
+        self.assertGreater(sum(m["points"] for m in expert), sum(m["points"] for m in easy))
+        # Two labs at the same difficulty are different puzzles (different answers).
+        a = {m["id"]: m["answers"] for m in ops.missions_for(config("ad-basic", addons=(), difficulty="hard", seed=1)) if m["answers"]}
+        b = {m["id"]: m["answers"] for m in ops.missions_for(config("ad-basic", addons=(), difficulty="hard", seed=2)) if m["answers"]}
+        self.assertNotEqual(a.get("crack"), b.get("crack"))
 
     def test_scoreboard(self):
         board = ops.score_board(self.missions, {"a": {"crowd": {"done": 1, "points": 50}},
@@ -478,7 +505,7 @@ class ServerCheck(ServerCase):
         self.assertNotIn("check_due", self.entry())
 
     def test_problems_are_named_after_retrying(self):
-        self.probe.domain["people"] = 0
+        self.probe.people = 0
         server.LABS.update(lambda d: d.update({LAB: {"state": "DEPLOYING"}}))
         with mock.patch.object(server, "run_lab_check", side_effect=server.run_lab_check) as check:
             server.watch_once()
@@ -521,13 +548,14 @@ class ServerMissions(ServerCase):
         return server.play_mission(LAB, user, {"mission": mission, "do": do, "answer": answer})
 
     def test_play_through(self):
+        pw = {m["id"]: m for m in ops.missions_for(self.cfg)}["crack"]["answers"][0]
         out = self.play("crack", "answer", "nope")
         self.assertIs(out["correct"], False)
         self.assertEqual(out["score"], 0)
         self.play("crack", "hint")
-        out = self.play("crack", "answer", "Password123!")
+        out = self.play("crack", "answer", pw)
         self.assertEqual((out["correct"], out["score"], out["done"]), (True, 160, 1))
-        again = self.play("crack", "answer", "Password123!")
+        again = self.play("crack", "answer", pw)
         self.assertEqual(again["score"], 160)
         self.assertEqual(again["board"], [{"user": "me", "score": 160, "done": 1}])
         self.assertEqual(server.missions_info(LAB, "someone else")["score"], 0)
@@ -537,8 +565,9 @@ class ServerMissions(ServerCase):
             self.play("odd-one", "reveal")
         self.play("odd-one", "hint"); self.play("odd-one", "hint"); self.play("odd-one", "hint")
         out = self.play("odd-one", "reveal")
+        answer = {m["id"]: m for m in ops.missions_for(self.cfg)}["odd-one"]["answers"][0]
         item = next(m for m in out["missions"] if m["id"] == "odd-one")
-        self.assertEqual((item["earned"], item["answer"], out["score"]), (0, ops.AD_SERVICE, 0))
+        self.assertEqual((item["earned"], item["answer"], out["score"]), (0, answer, 0))
 
     def test_prove_it_looks_at_the_domain(self):
         with mock.patch.object(self.probe, "guest", return_value=(0, "SQL service account\r\n", "")):

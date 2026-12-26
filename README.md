@@ -397,12 +397,26 @@ never counted as a pass or a failure. Looking inside machines needs
 
 ### Missions
 
-The **Missions** page has up to 12 objectives for any lab with a domain or CALDERA:
-attack the planted weaknesses (Kerberoasting, AS-REP roasting, a bad permission), find
-the evidence each one leaves, then run a CALDERA operation and name a technique it used.
-Two of them are checked against the lab itself rather than by typing an answer. Hints cost
-20% each, wrong answers are free, and everyone who signs in gets their own score. Scores
-belong to the lab and go when it's deleted. SOC Lab on its own has no domain, so no missions.
+The **Missions** page has objectives for any lab with a domain or CALDERA: attack the
+weaknesses planted in the domain, find the evidence each one leaves, then run a CALDERA
+operation and name a technique it used. Two are checked against the lab itself rather than
+by typing an answer. Hints cost 20% each, wrong answers are free, everyone who signs in
+gets their own score, and scores belong to the lab (they go when it's deleted).
+
+**Every lab is randomised.** When you build a lab with a domain you pick a **difficulty**
+(Easy, Medium, Hard or Expert, under Security tooling on the Build page). That decides how
+many weaknesses get planted and from how deep a pool - Easy is the classic three (a
+kerberoastable service account, an AS-REP-roastable user, an over-permissive ACL); harder
+labs add a password left in a description, a user in a sensitive group, unconstrained
+delegation, DCSync rights and a hidden path to Domain Admins. The accounts, passwords,
+department sizes and which weaknesses appear are all picked at random per lab, so two labs
+at the same difficulty are different puzzles - you can't reuse last lab's answers. Higher
+difficulties also give fewer hints, terser briefs and more points. Rebuilding a lab keeps
+its scenario (and your scores); a brand-new lab rolls a fresh one. The missions page shows
+each lab's difficulty. SOC Lab on its own has no domain, so no missions.
+
+The lab check verifies each planted weakness independently, so if the domain controller
+didn't take one you'll see exactly which on the lab's page.
 
 ### Automatic power-off
 

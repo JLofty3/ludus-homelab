@@ -5,6 +5,8 @@
 # Extra scripts run afterwards against the same directory; their output is returned.
 param([string]$ScriptPath, [string]$ParamsPath, [int]$Runs = 1, [int]$NotReady = 0, [string]$Then = '')
 $global:DN = 'DC=range,DC=lab'; $global:OU = @{}; $global:GR = @{}; $global:US = @{}; $global:ACL = @{}; $global:NotReady = $NotReady
+# Built-in groups the planting can drop people into (plus Domain Admins for nesting).
+foreach ($g in 'Domain Admins', 'Backup Operators', 'Account Operators', 'Server Operators', 'DnsAdmins', 'Print Operators') { $global:GR[$g] = [Collections.ArrayList]@() }
 function global:Import-Module { }
 function global:Start-Sleep { }
 # Windows PowerShell 5.1 (what Ansible runs on the DC) emits a JSON array as ONE
@@ -20,11 +22,18 @@ function global:Get-ADOrganizationalUnit { [CmdletBinding()] param([string]$Filt
   $n = Get-Wanted $Filter; if ($global:OU[$n]) { [pscustomobject]@{ Name = $n } } }
 function global:New-ADOrganizationalUnit { [CmdletBinding()] param([string]$Name, [string]$Path, [bool]$ProtectedFromAccidentalDeletion)
   Test-Parent $Path; if ($global:OU[$Name]) { throw 'exists' }; $global:OU[$Name] = "OU=$Name,$Path" }
-function global:Get-ADGroup { [CmdletBinding()] param([string]$Filter) $n = Get-Wanted $Filter; if ($global:GR[$n]) { [pscustomobject]@{ Name = $n } } }
+function global:Get-ADGroup { [CmdletBinding()] param([string]$Filter) $n = Get-Wanted $Filter; if ($global:GR.ContainsKey($n)) { [pscustomobject]@{ Name = $n } } }
 function global:New-ADGroup { [CmdletBinding()] param([string]$Name, [string]$GroupScope, [string]$Path)
-  Test-Parent $Path; $global:GR[$Name] = [Collections.ArrayList]@() }
-function global:Add-ADGroupMember { [CmdletBinding()] param([string]$Identity, [string]$Members)
-  if (-not $global:GR.ContainsKey($Identity)) { throw 'no such group' }; if ($global:GR[$Identity] -notcontains $Members) { [void]$global:GR[$Identity].Add($Members) } }
+  Test-Parent $Path; if (-not $global:GR.ContainsKey($Name)) { $global:GR[$Name] = [Collections.ArrayList]@() } }
+function global:Add-ADGroupMember { [CmdletBinding()] param([string]$Identity, [string[]]$Members)
+  if (-not $global:GR.ContainsKey($Identity)) { throw "no such group: $Identity" }
+  foreach ($m in $Members) { if ($global:GR[$Identity] -notcontains $m) { [void]$global:GR[$Identity].Add($m) } } }
+function global:Get-ADGroupMember { [CmdletBinding()] param([Parameter(Position = 0)][string]$Identity, [switch]$Recursive)
+  if (-not $global:GR.ContainsKey($Identity)) { throw "no such group: $Identity" }
+  $out = foreach ($m in $global:GR[$Identity]) {
+    if ($Recursive -and $global:GR.ContainsKey($m)) { Get-ADGroupMember -Identity $m -Recursive }
+    else { [pscustomobject]@{ SamAccountName = $m } } }
+  @($out) }
 function global:Get-ADUser { [CmdletBinding()] param([Parameter(Position = 0)][string]$Identity, [string]$Filter, [string[]]$Properties)
   if ($Filter -eq 'Enabled -eq $true') { return $global:US.Values }
   $n = if ($Filter) { Get-Wanted $Filter } else { $Identity }
@@ -35,25 +44,30 @@ function global:New-ADUser { [CmdletBinding()] param([string]$Name, [string]$Giv
   if ($global:US[$SamAccountName]) { throw 'account exists' }; if ($global:US.Values | Where-Object { $_.DistinguishedName -eq "CN=$Name,$Path" }) { throw 'name in use' }
   $pw = [Net.NetworkCredential]::new('', $AccountPassword).Password
   $global:US[$SamAccountName] = [pscustomobject]@{ Name = $Name; Surname = $Surname; SamAccountName = $SamAccountName; DistinguishedName = "CN=$Name,$Path"; SID = "S-$SamAccountName"
-    Password = $pw; Department = $Department; Description = $Description; SPN = @($ServicePrincipalNames); NoPreAuth = $false } |
+    Password = $pw; Department = $Department; Description = $Description; SPN = @($ServicePrincipalNames); NoPreAuth = $false; Deleg = $false } |
     Add-Member -PassThru ScriptProperty ServicePrincipalNames { @($this.SPN | Where-Object { $_ }) } |
-    Add-Member -PassThru ScriptProperty DoesNotRequirePreAuth { $this.NoPreAuth } }
+    Add-Member -PassThru ScriptProperty DoesNotRequirePreAuth { $this.NoPreAuth } |
+    Add-Member -PassThru ScriptProperty TrustedForDelegation { $this.Deleg } }
 function global:Set-ADUser { [CmdletBinding()] param([Parameter(Position = 0)][string]$Identity, [hashtable]$ServicePrincipalNames, [string]$Description)
   if (-not $global:US[$Identity]) { throw 'no such user' }
   if ($ServicePrincipalNames) { $global:US[$Identity].SPN = @($ServicePrincipalNames.Replace) }
   if ($Description) { $global:US[$Identity].Description = $Description } }
-function global:Set-ADAccountControl { [CmdletBinding()] param([string]$Identity, [bool]$DoesNotRequirePreAuth)
-  if (-not $global:US[$Identity]) { throw 'no such user' }; $global:US[$Identity].NoPreAuth = $DoesNotRequirePreAuth }
+function global:Set-ADAccountControl { [CmdletBinding()] param([Parameter(Position = 0)][string]$Identity, [bool]$DoesNotRequirePreAuth, [bool]$TrustedForDelegation)
+  if (-not $global:US[$Identity]) { throw 'no such user' }
+  if ($PSBoundParameters.ContainsKey('DoesNotRequirePreAuth')) { $global:US[$Identity].NoPreAuth = $DoesNotRequirePreAuth }
+  if ($PSBoundParameters.ContainsKey('TrustedForDelegation')) { $global:US[$Identity].Deleg = $TrustedForDelegation } }
 function global:New-Object { param([Parameter(Position = 0)][string]$TypeName, [Parameter(Position = 1)][object[]]$ArgumentList)
-  if ($TypeName -like '*ActiveDirectoryAccessRule') { return [pscustomobject]@{ Who = "$($ArgumentList[0])"; Right = "$($ArgumentList[1])" } }
+  if ($TypeName -like '*ActiveDirectoryAccessRule') { return [pscustomobject]@{ Who = "$($ArgumentList[0])"; Right = "$($ArgumentList[1])"; ObjectType = "$($ArgumentList[3])" } }
   Microsoft.PowerShell.Utility\New-Object -TypeName $TypeName -ArgumentList $ArgumentList }
 function global:Get-Acl { [CmdletBinding()] param([string]$Path)
-  $dn = $Path -replace '^AD:\\', ''; if (-not ($global:US.Values | Where-Object DistinguishedName -eq $dn)) { throw "no such object $dn" }
-  $o = [pscustomobject]@{ Rules = [Collections.ArrayList]@($global:ACL[$dn] | Where-Object { $_ }) }
-  $o | Add-Member ScriptProperty Access { $this.Rules | ForEach-Object { [pscustomobject]@{ ActiveDirectoryRights = $_.Right; AccessControlType = 'Allow'; IdentityReference = $_.Who -replace '^S-', 'RANGE\' } } }; $o | Add-Member ScriptMethod AddAccessRule { param($r) [void]$this.Rules.Add($r) }; $o }
+  $dn = $Path -replace '^AD:\\', ''
+  if ($dn -ne $global:DN -and -not ($global:US.Values | Where-Object DistinguishedName -eq $dn)) { throw "no such object $dn" }
+  $o = [pscustomobject]@{ DN = $dn; Rules = [Collections.ArrayList]@($global:ACL[$dn] | Where-Object { $_ }) }
+  $o | Add-Member ScriptProperty Access { $this.Rules | ForEach-Object { [pscustomobject]@{ ActiveDirectoryRights = $_.Right; AccessControlType = 'Allow'; IdentityReference = $_.Who -replace '^S-', 'RANGE\'; ObjectType = $_.ObjectType } } }
+  $o | Add-Member ScriptMethod AddAccessRule { param($r) [void]$this.Rules.Add($r) }; $o }
 function global:Set-Acl { [CmdletBinding()] param([string]$Path, $AclObject) $global:ACL[($Path -replace '^AD:\\', '')] = @($AclObject.Rules) }
 # Types that only exist on Windows
-Add-Type 'namespace System.DirectoryServices { public enum ActiveDirectoryRights { GenericAll } }' -ErrorAction SilentlyContinue
+Add-Type 'namespace System.DirectoryServices { public enum ActiveDirectoryRights { GenericAll, ExtendedRight } }' -ErrorAction SilentlyContinue
 
 $global:Ansible = [pscustomobject]@{ Result = $null; Failed = $false; Changed = $true }
 $body = Get-Content -Raw $ScriptPath; $in = @{}; $err = $null

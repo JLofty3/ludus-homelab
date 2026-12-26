@@ -33,6 +33,7 @@
     return isNaN(d) ? "never" : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   };
 
+  const diffLabel = (k) => k ? k.charAt(0).toUpperCase() + k.slice(1) : "";
   const ago = (ts) => {
     const s = Math.max(0, Date.now() / 1000 - ts);
     if (s < 60) return "just now";
@@ -475,7 +476,7 @@
   const state = {
     user: null, node: "", version: "", admin: false, firstRun: false,
     catalog: null,
-    build: { blueprint: null, options: {}, addons: [], dfir_template: null, ram_profile: "standard",
+    build: { blueprint: null, options: {}, addons: [], dfir_template: null, ram_profile: "standard", mission_difficulty: null,
              range_id: "", name: "", idTouched: false, nameTouched: false },
     plan: null, planError: null, planSeq: 0, prevVms: new Set(),
     timers: [],
@@ -709,6 +710,7 @@
       plan.replaceChildren();
       return;
     }
+    if (!B.mission_difficulty) B.mission_difficulty = state.catalog.default_difficulty || "medium";
     if (!B.blueprint || !labs.some((l) => l.blueprint === B.blueprint)) selectLab(labs[0], false);
     renderForm(form, plan);
     renderPlan(plan);
@@ -814,6 +816,26 @@
     const nameInput = h("input", { type: "text", id: "range-name", value: B.name, maxlength: "80" });
     nameInput.addEventListener("input", () => { B.name = nameInput.value; B.nameTouched = true; });
 
+    // Mission difficulty: only shown once the plan confirms this lab has a domain.
+    // Not a numbered step, so a domainless lab (e.g. SOC) just doesn't show it, with
+    // no gap in the numbering.
+    const diffBox = h("section", { class: "step mission-step" });
+    diffBox.hidden = true;
+    const drawDifficulty = () => {
+      const opts = (state.catalog.difficulties || []);
+      const blurb = h("p", { class: "muted mission-blurb" });
+      const setBlurb = () => { const d = opts.find((o) => o.key === B.mission_difficulty); blurb.textContent = d ? d.blurb : ""; };
+      const seg = h("div", { class: "segmented", role: "radiogroup", "aria-label": "Mission difficulty" },
+        opts.map((o) => h("label", {}, h("input", { type: "radio", name: "difficulty", value: o.key, checked: o.key === B.mission_difficulty,
+          onchange: () => { B.mission_difficulty = o.key; setBlurb(); requestPlan(plan); } }), o.label)));
+      diffBox.replaceChildren(h("div", { class: "step-head" }, icon("flag"), h("h2", { text: "Mission difficulty" })),
+        h("p", { class: "muted", text: "How hard the hunt is in this lab: which weaknesses get planted, how many hints you get, and what the missions are worth. Every lab is randomised, so the answers differ each time." }),
+        seg, blurb);
+      setBlurb();
+    };
+    drawDifficulty();
+    state.updateDifficulty = () => { diffBox.hidden = !(state.plan && state.plan.has_missions); };
+
     const isSingle = !!(lab && lab.single);   // sandbox + services: one VM, no tooling section
     if (isSingle) B.addons = [];
     const steps = [step(1, "Choose what to build", picker), step(2, "Settings", settings)];
@@ -821,6 +843,7 @@
     if (!isSingle) {
       steps.push(step(n++, "Security tooling", h("p", { class: "muted", text: "Optional. Tool servers get their own VLAN; agents go on every Windows and Linux VM except Kali." }), addons));
     }
+    if (!isSingle) steps.push(diffBox);
     steps.push(step(n, isSingle ? "Name it" : "Size and name", isSingle ? null : profiles,
       h("div", { class: "fields" },
         h("div", { class: "field" }, h("label", { for: "range-id", text: "Lab ID" }), idInput,
@@ -830,6 +853,7 @@
     form.replaceChildren(presets, ...steps);
     drawPresets(presets, form, plan);
     renderProfiles();
+    if (state.updateDifficulty) state.updateDifficulty();
   }
 
   // Saved setups, above the steps. One click fills the form in and opens the usual
@@ -867,6 +891,7 @@
     B.addons = [...p.addons];
     B.dfir_template = p.dfir_template || null;
     B.ram_profile = p.ram_profile;
+    if (p.mission_difficulty) B.mission_difficulty = p.mission_difficulty;
     B.name = p.name; B.nameTouched = true;
     // Passwords aren't kept in a preset, so those have to be typed before building.
     state.confirmWhenReady = !p.ask.length;
@@ -1055,10 +1080,11 @@
     planEl.setAttribute("aria-busy", "true");
     try {
       const p = await api("POST", "/api/plan", { blueprint: B.blueprint, options: B.options, addons: B.addons,
-        dfir_template: B.dfir_template, ram_profile: B.ram_profile });
+        dfir_template: B.dfir_template, ram_profile: B.ram_profile, mission_difficulty: B.mission_difficulty });
       if (seq !== state.planSeq) return;
       state.plan = p; state.planError = null;
       if (state.redrawAddons) state.redrawAddons();   // availability tracks your choices
+      if (state.updateDifficulty) state.updateDifficulty();   // only shown when the lab has a domain
       if (!B.idTouched) { B.range_id = p.suggested_id; const i = document.getElementById("range-id"); if (i) i.value = B.range_id; }
       if (!B.nameTouched) { B.name = p.default_name; const n = document.getElementById("range-name"); if (n) n.value = B.name; }
     } catch (e) {
@@ -1206,7 +1232,8 @@
       row("Machines", `${vmCount} ${vmCount === 1 ? "VM" : "VMs"}`),
       row("Memory", gb(p.ram) + (B.ram_profile && B.ram_profile !== "standard" ? ` · ${B.ram_profile} profile` : "")),
       (p.domains && p.domains.length) ? row("Domain", p.domains.join(", ")) : null,
-      row("Add-ons", addonTitles.length ? addonTitles.join(", ") : "None"));
+      row("Add-ons", addonTitles.length ? addonTitles.join(", ") : "None"),
+      p.has_missions ? row("Missions", (state.catalog.difficulties.find((d) => d.key === p.difficulty) || {}).label || p.difficulty) : null);
 
     let plain = 0;
     const nets = h("div", { class: "cfm-nets" }, (p.lanes || []).map((l) => h("div", { class: "cfm-net", vars: { "--c": laneColour(l, l.tools || l.label === "Attacker" ? 0 : plain++) } },
@@ -1246,7 +1273,7 @@
       await act(btn, async () => {
         try {
           const r = await api("POST", "/api/build", { blueprint: B.blueprint, options: B.options, addons: B.addons,
-            dfir_template: B.dfir_template, ram_profile: B.ram_profile, range_id: B.range_id, name: B.name });
+            dfir_template: B.dfir_template, ram_profile: B.ram_profile, range_id: B.range_id, name: B.name, mission_difficulty: B.mission_difficulty });
           m.close(); toast(r.message); B.idTouched = false; B.nameTouched = false;
           location.hash = `#/labs/${encodeURIComponent(r.range_id)}`;
         } catch (e) { m.close(); toast(e.message, "bad"); requestPlan(planEl); }
@@ -1301,7 +1328,7 @@
     build.addEventListener("click", () => openBuildConfirm(planEl));
     const keep = h("button", { class: "btn btn-quiet btn-wide-quiet", type: "button", onclick: () => {
       const lab = currentLab();
-      savePreset({ blueprint: B.blueprint, options: B.options, addons: B.addons, dfir_template: B.dfir_template, ram_profile: B.ram_profile },
+      savePreset({ blueprint: B.blueprint, options: B.options, addons: B.addons, dfir_template: B.dfir_template, ram_profile: B.ram_profile, mission_difficulty: B.mission_difficulty },
         B.nameTouched && B.name ? B.name : lab ? lab.title : "");
     } }, icon("bookmark"), "Save as a preset");
     footer.append(build,
@@ -2177,7 +2204,9 @@
     const lab = labs.find((l) => l.id === selected) || labs[0];
     if (labs.length > 1) {
       pick.append(h("nav", { class: "mission-labs", "aria-label": "Lab" }, labs.map((l) => h("a", { class: "btn btn-sm" + (l === lab ? " is-on" : ""),
-        href: `#/missions/${encodeURIComponent(l.id)}`, "aria-current": l === lab ? "true" : false }, l.id, h("span", { class: "muted small", id: l === lab ? "mission-count" : null, text: `${l.done}/${l.total}` })))));
+        href: `#/missions/${encodeURIComponent(l.id)}`, "aria-current": l === lab ? "true" : false }, l.id,
+        l.difficulty ? h("span", { class: "diff-dot diff-" + l.difficulty, title: diffLabel(l.difficulty) }) : null,
+        h("span", { class: "muted small", id: l === lab ? "mission-count" : null, text: `${l.done}/${l.total}` })))));
     }
     const url = `/api/labs/${encodeURIComponent(lab.id)}/missions`;
     const typed = {};   // half-typed answers survive a redraw
@@ -2224,7 +2253,9 @@
           d.broken.length ? h("div", { class: "notice warn" }, h("span", { text: "The last lab check found this lab's domain isn't set up properly, so some missions can't be solved yet." }),
             h("a", { href: `#/labs/${encodeURIComponent(lab.id)}`, text: "See what to fix" })) : null,
           h("div", { class: "panel mission-score" },
-            h("div", {}, h("div", { class: "mission-total" }, h("b", { text: d.score.toLocaleString() }), h("span", { class: "muted", text: ` of ${d.max.toLocaleString()} points` })),
+            h("div", {},
+              h("div", { class: "mission-total" }, h("b", { text: d.score.toLocaleString() }), h("span", { class: "muted", text: ` of ${d.max.toLocaleString()} points` }),
+                d.difficulty ? h("span", { class: "diff-pill diff-" + d.difficulty, text: diffLabel(d.difficulty) }) : null),
               h("div", { class: "mb-track", vars: { "--pct": `${d.max ? (d.score / d.max) * 100 : 0}%` } }, h("span", { class: "mb-fill" })),
               h("p", { class: "muted small", text: d.done === d.total ? `Every mission in ${lab.id} solved.` : `${d.done} of ${d.total} solved in ${lab.id}` })),
             d.board.length > 1 ? h("ol", { class: "mission-board" }, d.board.map((r) => h("li", { class: r.user === state.user ? "me" : "" },

@@ -15,6 +15,7 @@ import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
 import labcore as core
+import labscenario as scn
 
 
 # --------------------------------------------------------------------------
@@ -78,15 +79,23 @@ AD_NO_PREAUTH = "james.smith"
 AD_CONTROLLER = "mary.davis"
 
 
-def domain_plan(cfg):
-    """What the domain should be populated with, or None when there isn't one."""
+def scenario_for(cfg):
+    """(primary DC vm, scenario dict) for the lab's populated domain, or None.
+
+    New labs store the whole scenario in the DC's role vars. A lab built before this
+    feature has none, so its old role vars are turned into the fixed legacy scenario -
+    the same weaknesses that version actually planted - so its missions still work."""
     for vm in core.primary_dcs(cfg):
         if _has(vm, "homelab_ad_users"):
+            saved = (vm.get("role_vars") or {}).get("ad_users_scenario")
+            if isinstance(saved, dict) and isinstance(saved.get("weaknesses"), list):
+                return vm, saved
             groups = _rv(vm, "ad_users_groups", AD_GROUPS)
-            return {"vm": vm, "count": int(_rv(vm, "ad_users_count", AD_COUNT)),
-                    "password": str(_rv(vm, "ad_users_password", AD_PASSWORD)),
-                    "groups": groups if isinstance(groups, list) else AD_GROUPS,
-                    "vulns": str(_rv(vm, "ad_users_vulns", True)).lower() not in ("false", "no", "0")}
+            return vm, scn.legacy_scenario(
+                count=int(_rv(vm, "ad_users_count", AD_COUNT)),
+                password=str(_rv(vm, "ad_users_password", AD_PASSWORD)),
+                groups=groups if isinstance(groups, list) else AD_GROUPS,
+                vulns=str(_rv(vm, "ad_users_vulns", True)).lower() not in ("false", "no", "0"))
     return None
 
 
@@ -144,23 +153,63 @@ def linux_probe(services):
     return "".join(f"echo \"{s}=$(systemctl is-active {s} 2>/dev/null)\"; " for s in services) + "echo up=1"
 
 
-def domain_probe():
+def _psq(s):
+    """A PowerShell single-quoted string literal (only ' needs escaping inside one)."""
+    return "'" + str(s).replace("'", "''") + "'"
+
+
+# The two extended-right GUIDs that together make up DCSync.
+_DCSYNC_GUIDS = "@('1131f6aa-9c07-11d1-f79f-00c04fc2dcd2','1131f6ad-9c07-11d1-f79f-00c04fc2dcd2')"
+
+
+def _weakness_check(wk):
+    """A PowerShell snippet that sets $w.<type> to whether this weakness is really
+    planted. Runs on the domain controller; answers never leave the server."""
+    t = wk["type"]
+    if t == "kerberoast":
+        return (f"$u=U {_psq(wk['account'])} 'ServicePrincipalNames';"
+                "$w.kerberoast=[bool]($u -and @($u.ServicePrincipalNames).Count -gt 0)")
+    if t == "asrep":
+        return f"$u=U {_psq(wk['who'])} 'DoesNotRequirePreAuth';$w.asrep=[bool]($u -and $u.DoesNotRequirePreAuth)"
+    if t == "genericall":
+        return (f"$o=U {_psq(wk['over'])} 'DistinguishedName';"
+                f"$w.genericall=[bool]($o -and ((Get-Acl ('AD:\\'+$o.DistinguishedName)).Access|Where-Object{{"
+                f"$_.ActiveDirectoryRights -match 'GenericAll' -and \"$($_.IdentityReference)\" -like {_psq('*\\' + wk['who'])}}}))")
+    if t == "desc_password":
+        return (f"$u=U {_psq(wk['account'])} 'Description';"
+                f"$w.desc_password=[bool]($u -and $u.Description -and $u.Description -like {_psq('*' + wk['password'] + '*')})")
+    if t == "priv_group":
+        return (f"$w.priv_group=[bool](Get-ADGroupMember {_psq(wk['group'])} -Recursive -ErrorAction SilentlyContinue|"
+                f"Where-Object{{$_.SamAccountName -eq {_psq(wk['who'])}}})")
+    if t == "unconstrained":
+        return f"$u=U {_psq(wk['account'])} 'TrustedForDelegation';$w.unconstrained=[bool]($u -and $u.TrustedForDelegation)"
+    if t == "dcsync":
+        return (f"$w.dcsync=[bool]((Get-Acl ('AD:\\'+$root)).Access|Where-Object{{"
+                f"\"$($_.IdentityReference)\" -like {_psq('*\\' + wk['who'])} -and "
+                f"$_.ActiveDirectoryRights -match 'ExtendedRight' -and \"$($_.ObjectType)\" -in {_DCSYNC_GUIDS}}})"
+                .replace("$root", "$root"))
+    if t == "nested_admins":
+        return (f"$w.nested_admins=[bool](Get-ADGroupMember 'Domain Admins' -Recursive -ErrorAction SilentlyContinue|"
+                f"Where-Object{{$_.SamAccountName -eq {_psq(wk['who'])}}})")
+    return f"$w['{t}']=$false"
+
+
+def domain_probe(scenario):
+    """Report how full the domain is and whether each planted weakness really took."""
+    checks = ";".join(_weakness_check(wk) for wk in scenario.get("weaknesses") or [])
     return ("$ErrorActionPreference='Stop';Import-Module ActiveDirectory;"
-            "$u=@(Get-ADUser -Filter 'Enabled -eq $true' -Properties Department,DoesNotRequirePreAuth);"
+            "$root=(Get-ADDomain).DistinguishedName;"
+            "function U($n,$p){try{Get-ADUser -Identity $n -Properties $p -ErrorAction Stop}catch{$null}};"
+            "$u=@(Get-ADUser -Filter 'Enabled -eq $true' -Properties Department);"
             "$p=@($u|Where-Object{$_.Department});"
-            "$o=@{people=$p.Count;departments=@($p|ForEach-Object{$_.Department}|Sort-Object -Unique).Count;"
-            f"nopreauth=[bool]($u|Where-Object{{$_.SamAccountName -eq '{AD_NO_PREAUTH}' -and $_.DoesNotRequirePreAuth}});"
-            "spn=$false;control=$false};"
-            f"$s=Get-ADUser -Filter \"SamAccountName -eq '{AD_SERVICE}'\" -Properties ServicePrincipalNames;"
-            "if($s){$o.spn=@($s.ServicePrincipalNames).Count -gt 0;"
-            "$o.control=[bool]((Get-Acl ('AD:\\'+$s.DistinguishedName)).Access|Where-Object{"
-            f"$_.ActiveDirectoryRights -match 'GenericAll' -and \"$($_.IdentityReference)\" -like '*\\{AD_CONTROLLER}'}})}};"
-            "$o|ConvertTo-Json -Compress")
+            "$w=@{};" + (checks + ";" if checks else "") +
+            "$o=@{people=$p.Count;departments=@($p|ForEach-Object{$_.Department}|Sort-Object -Unique).Count;weak=$w};"
+            "$o|ConvertTo-Json -Compress -Depth 4")
 
 
-def owned_probe():
+def owned_probe(account):
     return ("Import-Module ActiveDirectory;"
-            f"(Get-ADUser -Identity '{AD_SERVICE}' -Properties Description).Description")
+            f"(Get-ADUser -Identity {_psq(account)} -Properties Description).Description")
 
 
 def last_json(text):
@@ -246,13 +295,14 @@ def check_machine(lab_id, live, vm, probe):
     return results
 
 
-def check_domain(plan, live, probe):
-    """Is the domain filled in, and are the planted weaknesses really there?"""
+def check_domain(scenario, live, probe):
+    """Is the domain filled in, and did every planted weakness really take?"""
     if not live or not live.get("on"):
         return []   # already reported as a machine that's off
-    want = min(plan["count"], 676)
+    want = min(len(scenario.get("users") or []), 676) or 1
+    groups = scenario.get("groups") or []
     try:
-        code, out, err = probe.guest(live["id"], powershell(domain_probe()))
+        code, out, err = probe.guest(live["id"], powershell(domain_probe(scenario)))
         seen = last_json(out)
         why = (err or out or "no answer").strip().splitlines()[-1][:160] if not seen else ""
     except Exception as exc:   # noqa: BLE001
@@ -260,15 +310,18 @@ def check_domain(plan, live, probe):
     if not seen:
         return [_result("Domain", "People and departments", "unknown", f"Couldn't ask the domain controller. {why}")]
     people, depts = int(seen.get("people") or 0), int(seen.get("departments") or 0)
-    done = people >= want and depts >= min(len(plan["groups"]), want)
+    done = people >= want and depts >= min(len(groups), want)
     results = [_result("Domain", "People and departments", "ok" if done else "fail",
-                       f"{people} of {want} people in {depts} of {len(plan['groups'])} departments", "" if done else REBUILD)]
-    if plan["vulns"]:
-        parts = [("service account to crack", seen.get("spn")), ("account without pre-authentication", seen.get("nopreauth")),
-                 ("over-generous permission", seen.get("control"))]
-        missing = [label for label, there in parts if not there]
-        results.append(_result("Domain", "Planted weaknesses", "fail" if missing else "ok",
-                               "Missing: " + ", ".join(missing) if missing else f"All {len(parts)} in place", REBUILD if missing else ""))
+                       f"{people} of {want} people in {depts} of {len(groups)} departments", "" if done else REBUILD)]
+    # Name the *kinds* of weakness that didn't take, never the account or the answer.
+    got = seen.get("weak") or {}
+    labels = scn.weakness_labels(scenario)
+    if labels:
+        missing = [name for t, name in labels if not got.get(t)]
+        results.append(_result("Domain", "Planted weaknesses",
+                               "fail" if missing else "ok",
+                               "Missing: " + ", ".join(missing) if missing else f"All {len(labels)} in place",
+                               REBUILD if missing else ""))
     return results
 
 
@@ -362,10 +415,10 @@ def run_check(lab_id, lab, cfg, probe, progress=lambda done, total: None):
             results.append(_result("Machines", _short(name, lab_id), "fail", "Was never created", REBUILD))
         else:
             jobs.append(lambda m=live[name], v=vm: check_machine(lab_id, m, v, probe))
-    plan = domain_plan(cfg)
-    if plan:
-        dc = live.get(str(plan["vm"].get("vm_name", "")).replace("{{ range_id }}", lab_id))
-        jobs.append(lambda: check_domain(plan, dc, probe))
+    dom = scenario_for(cfg)
+    if dom:
+        dc = live.get(str(dom[0].get("vm_name", "")).replace("{{ range_id }}", lab_id))
+        jobs.append(lambda: check_domain(dom[1], dc, probe))
     for tool in lab["tools"]:
         jobs.append(lambda t=tool: [check_tool(t, probe)])
     by_role = {str(r).split(".")[-1]: live[n] for n, v in entries.items() if n in live for r in core.role_names(v)}
@@ -396,92 +449,19 @@ HINT_COST = 0.2
 
 
 def missions_for(cfg, can_look_inside=True):
-    """The missions this lab can really support, in playing order."""
-    out = []
-
-    def add(mid, track, title, points, brief, hints, answers=None, live=None, placeholder="", learn=""):
-        out.append({"id": mid, "track": track, "title": title, "points": points, "brief": brief, "hints": hints,
-                    "answers": answers, "live": live, "placeholder": placeholder, "learn": learn})
-
-    plan = domain_plan(cfg)
+    """The missions this lab supports, in playing order, from its saved scenario."""
     roles = {str(r).split(".")[-1] for v in core.vms(cfg) for r in core.role_names(v)}
     siem = "Kibana" if "ludus_elastic_container" in roles else "Wazuh" if "wazuh_server_install" in roles else None
-    if plan:
-        n, groups = min(plan["count"], 676), plan["groups"]
-        if groups:
-            i = groups.index("Finance") if "Finance" in groups else 0
-            staff = n // len(groups) + (1 if i < n % len(groups) else 0)
-            add("crowd", "Attack the domain", "Count the crowd", 50,
-                f"Sign in as an ordinary user (Connect on any machine has the login) and ask the directory who works here. "
-                f"How many people are in {groups[i]}?",
-                ["Any domain account can read almost the whole directory. That's normal, and it's why attackers only need one login.",
-                 f'On a Windows machine in the lab, this lists a department: net group "{groups[i]}" /domain'],
-                [str(staff)], placeholder="A number", learn="ATT&CK T1087.002, Domain Account Discovery")
-    if plan and plan["vulns"]:
-        add("odd-one", "Attack the domain", "The odd one out", 100,
-            "One account isn't a person. It runs a database, and it has a service name registered in the directory. What's its username?",
-            ["Accounts that run services carry a Service Principal Name (SPN). Search the directory for accounts that have one.",
-             "On a Windows machine in the lab, setspn -Q */* lists them all. Skip krbtgt and anything that's a computer."],
-            [AD_SERVICE], placeholder="Username", learn="Accounts with an SPN are the starting point for Kerberoasting")
-        add("crack", "Attack the domain", "Crack the service account", 200,
-            "Anyone in the domain can ask for a ticket to that service, and part of the ticket is locked with the account's password. "
-            "Get one and crack it offline. What's the password?",
-            ["The technique is called Kerberoasting. Impacket on Kali and Rubeus on Windows can both ask for the ticket in a format you can crack.",
-             "Hashcat mode 13100 is for RC4 tickets. If yours came back as AES-256, it's 19700.",
-             "Don't try every combination. It's a very common word with a capital, three digits in a row and a symbol, so a small wordlist with a rule finds it."],
-            [plan["password"]], placeholder="Password", learn="ATT&CK T1558.003, Kerberoasting")
-        add("no-preauth", "Attack the domain", "The forgotten setting", 150,
-            "One person's account skips a step when it signs in, so an attacker can get something crackable without knowing any password at all. Whose is it?",
-            ["The step is Kerberos pre-authentication, and the attack on accounts without it is AS-REP roasting.",
-             "It's a tick box on the account: 'Do not require Kerberos preauthentication'. Search the directory for accounts that have it set."],
-            [AD_NO_PREAUTH], placeholder="Username", learn="ATT&CK T1558.004, AS-REP Roasting")
-        add("permissions", "Attack the domain", "Follow the permissions", 200,
-            "Somebody with an ordinary job has full control over the service account, and probably has no idea. Who?",
-            ["It's a permission on the account itself in the directory, not on a file or a group.",
-             "BloodHound draws these for you: look at who has inbound control over the account. By hand, it's the Security tab in "
-             "Active Directory Users and Computers, once Advanced Features is on."],
-            [AD_CONTROLLER], placeholder="Username", learn="Access like this is called GenericAll")
-        if can_look_inside:
-            add("own-it", "Attack the domain", "Prove it", 250,
-                "Sign in as that person and use the permission: change the service account's description to OWNED. Then press Check, "
-                "and BASTION will look on the domain controller.",
-                ["Everybody in this company was given the same password, and you may already have it.",
-                 "PowerShell's Active Directory tools can set a description, and so can Active Directory Users and Computers."],
-                live="owned", learn="ATT&CK T1098, Account Manipulation")
-        where = f" Then find your own attack in {siem}." if siem else ""
-        add("ticket-trail", "Defend it", "The ticket trail", 100,
-            "The domain controller writes a Windows event every time it hands out a service ticket, so Kerberoasting leaves a trail. "
-            f"Which event ID do you search for?{where}",
-            ["Look in the Security log on the domain controller, not on the machine you attacked from.",
-             "The event is called 'A Kerberos service ticket was requested'."],
-            ["4769"], placeholder="Event ID", learn="Event 4769")
-        add("giveaway", "Defend it", "The giveaway", 100,
-            "Those events are constant, so you need a way to pick out the bad ones. One field shows a ticket used old RC4 encryption, "
-            "which attackers ask for because it cracks fastest. What value does it have?",
-            ["The field is Ticket Encryption Type.", "AES-256 is 0x12 and AES-128 is 0x11. RC4 is the one that isn't AES."],
-            ["0x17", "23", "17"], placeholder="0x..", learn="Ticket Encryption Type 0x17 in event 4769")
-        add("no-password", "Defend it", "No password needed", 100,
-            "AS-REP roasting shows up in a different event: the one written when someone first signs in to Kerberos, with a pre-authentication type of 0. "
-            "Which event ID?",
-            ["It's the step before a service ticket: 'A Kerberos authentication ticket (TGT) was requested'."],
-            ["4768"], placeholder="Event ID", learn="Event 4768 with Pre-Authentication Type 0")
-        add("reset", "Defend it", "Caught in the act", 150,
-            "With that much control, the attacker could have simply reset the service account's password. Which event ID records one account "
-            "resetting another's password?",
-            ["It's not 4723. That one is somebody changing their own password.", "'An attempt was made to reset an account's password.'"],
-            ["4724"], placeholder="Event ID", learn="Event 4724")
-    if "homelab_caldera" in roles:
-        add("operation", "Emulate an attacker", "Run an attack", 100,
-            "Start an operation in CALDERA and let it finish, then press Check. The login is under Security tools on the lab's page.",
-            ["In CALDERA, open Operations, create one, pick an adversary and choose the group your agents are in.",
-             "No agents listed? Run the lab check: it says which machines haven't checked in."],
-            live="operation", learn="The Red page shows what each operation did")
-        add("name-it", "Emulate an attacker", "Name that technique", 200,
-            "Now find it from the other side. Look through your logs and give one ATT&CK technique ID the operation used, like T1059.",
-            ["Start from when the operation ran and look for odd commands on the machines it touched.",
-             "The Red page has the full answer key. Try the logs first."],
-            live="technique", placeholder="T....", learn="attack.mitre.org explains every technique")
-    return out
+    caldera = "homelab_caldera" in roles
+    dom = scenario_for(cfg)
+    scenario = dom[1] if dom else {"difficulty": scn.DEFAULT_DIFFICULTY, "weaknesses": [], "groups": [], "crowd": {}}
+    return scn.build_missions(scenario, can_look_inside, caldera, siem)
+
+
+def lab_difficulty(cfg):
+    """The lab's mission difficulty, for the UI. None when it has no missions."""
+    dom = scenario_for(cfg)
+    return dom[1].get("difficulty") if dom else None
 
 
 def normalise_answer(text):
@@ -718,5 +698,6 @@ def make_preset(name, user, body, schema, now):
     return {"name": name, "by": user, "ts": round(now), "blueprint": body.get("blueprint"),
             "options": {f["key"]: options[f["key"]] for f in schema if f["key"] in options and f["key"] not in secret},
             "addons": list(body.get("addons") or []), "dfir_template": body.get("dfir_template") or "",
-            "ram_profile": "lean" if body.get("ram_profile") == "lean" else "standard", "ask": sorted(secret.values())}
+            "ram_profile": "lean" if body.get("ram_profile") == "lean" else "standard",
+            "mission_difficulty": scn.valid_difficulty(body.get("mission_difficulty")), "ask": sorted(secret.values())}
 

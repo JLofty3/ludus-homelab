@@ -1,28 +1,62 @@
 ---
-# Give the domain a realistic population. Ludus promotes the domain and makes a
-# Domain Admin, but no ordinary users, OUs or structure - an empty domain with
-# nothing to hunt, enumerate, phish or escalate from. This adds:
-#   * real named users spread across department OUs and groups
-#   * a handful of deliberate misconfigurations (opt out with ad_users_vulns):
-#       - a kerberoastable service account (has an SPN)
-#       - an AS-REP-roastable user (Kerberos pre-auth disabled)
-#       - an over-permissive ACL (a normal user granted GenericAll over the svc acct)
-# One bad object never stops the rest, and nothing here fails the range - but every
-# problem is collected and printed, so a half-filled domain can't pass for a good one.
-# tests/test_ad_users.py runs this script against a fake AD.
-- name: Populate the domain - users in department OUs, groups, and deliberate misconfigurations
-  # Values go in as typed parameters, never interpolated into the script body, so
-  # a password, name or group can't break the script or inject PowerShell.
+# Give the domain a realistic population and a set of deliberate weaknesses to
+# attack and detect. Ludus itself only promotes the domain and makes one Domain
+# Admin - an empty domain with nothing to hunt. BASTION picks a random scenario at
+# build time (which weaknesses, which accounts, which passwords, scaled to the
+# chosen difficulty) and stores it in ad_users_scenario; this role just plants
+# exactly what it's told, so the missions, the answers and the lab check all agree.
+#
+# Weakness types this plants: kerberoast (SPN), asrep (no pre-auth), genericall
+# (full control over an account), desc_password (password in a description),
+# priv_group (sensitive group membership), unconstrained (delegation), dcsync
+# (replication rights) and nested_admins (a hidden path to Domain Admins).
+#
+# A config saved before this feature has no scenario, so the role rebuilds the old
+# fixed one (svc-sql, the first user AS-REP-roastable, the second with GenericAll)
+# from the legacy vars, so rebuilding such a lab still works. One bad object never
+# stops the rest, and nothing here fails the range - but every problem is collected.
+# tests/test_ps_roles.py runs this script against a fake AD.
+- name: Populate the domain - users in department OUs, groups, and the planted weaknesses
+  # Values go in as typed parameters, never interpolated into the script body, so a
+  # name, password or group can't break the script or inject PowerShell.
   ansible.windows.win_powershell:
     parameters:
-      Count: "{{ ad_users_count | int }}"
-      Password: "{{ ad_users_password }}"
-      GroupsJson: "{{ ad_users_groups | to_json }}"
-      Vulns: "{{ ad_users_vulns | bool }}"
+      ScenarioJson: "{{ ad_users_scenario | default({}, true) | to_json }}"
+      Count: "{{ ad_users_count | default(25) | int }}"
+      Password: "{{ ad_users_password | default('Password123!') }}"
+      GroupsJson: "{{ ad_users_groups | default(['IT','HR','Finance','Sales','Operations']) | to_json }}"
+      Vulns: "{{ ad_users_vulns | default(true) | bool }}"
     script: |
-      param([int]$Count, [string]$Password, [string]$GroupsJson, [bool]$Vulns)
+      param([string]$ScenarioJson, [int]$Count, [string]$Password, [string]$GroupsJson, [bool]$Vulns)
       $ErrorActionPreference = 'Stop'
       $problems = @()
+      $planted  = @()
+
+      # --- the scenario: use what BASTION chose, or rebuild the legacy fixed one ---
+      $s = $null
+      if ($ScenarioJson) { try { $s = ConvertFrom-Json $ScenarioJson } catch { } }
+      if (-not $s -or -not $s.weaknesses) {
+        $first = 'James','Mary','Robert','Patricia','John','Jennifer','Michael','Linda','David',
+                 'Elizabeth','William','Barbara','Richard','Susan','Joseph','Jessica','Thomas',
+                 'Karen','Charles','Nancy','Daniel','Lisa','Matthew','Betty','Anthony','Sandra'
+        $last  = 'Smith','Johnson','Williams','Brown','Jones','Garcia','Miller','Davis','Rodriguez',
+                 'Martinez','Hernandez','Lopez','Gonzalez','Wilson','Anderson','Taylor','Moore',
+                 'Jackson','Martin','Lee','Thompson','White','Harris','Clark','Lewis','Walker'
+        $depts = @((ConvertFrom-Json $GroupsJson))
+        $uu = for ($i = 0; $i -lt [math]::Min($Count, 676); $i++) {
+          $f = $first[$i % 26]; $l = $last[(7 * ($i % 26) + [math]::Floor($i / 26)) % 26]
+          [pscustomobject]@{ sam = "$f.$l".ToLower(); name = "$f $l"; given = $f; surname = $l; dept = $depts[$i % $depts.Count] }
+        }
+        $uu = @($uu)
+        $weak = @()
+        if ($Vulns) {
+          $weak = @(
+            [pscustomobject]@{ type = 'kerberoast'; account = 'svc-sql'; display = 'SQL service account'; spn = 'MSSQLSvc/sql.{dns}:1433'; password = $Password; dept = 'IT' },
+            [pscustomobject]@{ type = 'asrep'; who = $uu[0].sam },
+            [pscustomobject]@{ type = 'genericall'; who = $uu[1].sam; over = 'svc-sql' })
+        }
+        $s = [pscustomobject]@{ password = $Password; groups = $depts; users = $uu; weaknesses = $weak }
+      }
 
       # Right after promotion the directory can take a few minutes to answer.
       $domain = $null
@@ -32,126 +66,138 @@
       }
       $root = $domain.DistinguishedName
       $dns  = $domain.DNSRoot
+      $base = ConvertTo-SecureString $s.password -AsPlainText -Force
 
-      # Not named $password: PowerShell ignores case, so that would be the [string]
-      # parameter above and would silently turn the secure string back into text.
-      $secure = ConvertTo-SecureString $Password -AsPlainText -Force
-      # The inner brackets matter: Windows PowerShell 5.1 returns a JSON array as one object.
-      $depts  = @((ConvertFrom-Json $GroupsJson))
+      function Resolve-Path2($p) { if ($deptOU[$p]) { $deptOU[$p] } else { "CN=Users,$root" } }
+      # $person tells a real user from a service account: only people get a Department,
+      # so the headcount ("count the crowd") doesn't quietly include the svc accounts.
+      function Ensure-User($sam, $name, $given, $surname, $dept, $pw, $desc, $person) {
+        if (-not (Get-ADUser -Filter "SamAccountName -eq '$sam'")) {
+          $a = @{ Name = $name; SamAccountName = $sam; UserPrincipalName = "$sam@$dns"
+            AccountPassword = $pw; Enabled = $true; Path = (Resolve-Path2 $dept) }
+          if ($given)   { $a['GivenName'] = $given }
+          if ($surname) { $a['Surname'] = $surname }
+          if ($person -and $dept) { $a['Department'] = $dept }
+          if ($desc)    { $a['Description'] = $desc }
+          New-ADUser @a
+          return $true
+        }
+        if ($desc) { Set-ADUser -Identity $sam -Description $desc }
+        return $false
+      }
+      function Grant-Ace($targetDN, $sam, $right, $guid) {
+        $sid = (Get-ADUser -Identity $sam).SID
+        $acl = Get-Acl -Path "AD:\$targetDN"
+        if ($guid) {
+          $acl.AddAccessRule((New-Object System.DirectoryServices.ActiveDirectoryAccessRule(
+            $sid, [System.DirectoryServices.ActiveDirectoryRights]::ExtendedRight,
+            [System.Security.AccessControl.AccessControlType]::Allow, [guid]$guid)))
+        } else {
+          $acl.AddAccessRule((New-Object System.DirectoryServices.ActiveDirectoryAccessRule(
+            $sid, [System.DirectoryServices.ActiveDirectoryRights]::$right,
+            [System.Security.AccessControl.AccessControlType]::Allow)))
+        }
+        Set-Acl -Path "AD:\$targetDN" -AclObject $acl
+      }
 
-      $first = 'James','Mary','Robert','Patricia','John','Jennifer','Michael','Linda','David',
-               'Elizabeth','William','Barbara','Richard','Susan','Joseph','Jessica','Thomas',
-               'Karen','Charles','Nancy','Daniel','Lisa','Matthew','Betty','Anthony','Sandra'
-      $last  = 'Smith','Johnson','Williams','Brown','Jones','Garcia','Miller','Davis','Rodriguez',
-               'Martinez','Hernandez','Lopez','Gonzalez','Wilson','Anderson','Taylor','Moore',
-               'Jackson','Martin','Lee','Thompson','White','Harris','Clark','Lewis','Walker'
-
-      # --- Department OUs + groups (the group lives in its OU) --------------------
+      # --- department OUs + groups (the group lives in its OU) --------------------
       $deptOU = @{}
-      foreach ($d in $depts) {
+      foreach ($d in @($s.groups)) {
         try {
           if (-not (Get-ADOrganizationalUnit -Filter "Name -eq '$d'" -SearchBase $root -SearchScope OneLevel)) {
             New-ADOrganizationalUnit -Name $d -Path $root -ProtectedFromAccidentalDeletion $false
           }
           $deptOU[$d] = "OU=$d,$root"
-          if (-not (Get-ADGroup -Filter "Name -eq '$d'")) {
-            New-ADGroup -Name $d -GroupScope Global -Path $deptOU[$d]
-          }
+          if (-not (Get-ADGroup -Filter "Name -eq '$d'")) { New-ADGroup -Name $d -GroupScope Global -Path $deptOU[$d] }
         } catch { $problems += "department ${d}: $_" }
       }
 
-      # --- Named users, round-robin across the departments -----------------------
-      # Stepping the surname by 7 gives every one of the 676 name pairs exactly once.
-      $sams = @()
-      $made = 0
-      for ($i = 0; $i -lt [math]::Min($Count, 676); $i++) {
-        $f = $first[$i % 26]
-        $l = $last[(7 * ($i % 26) + [math]::Floor($i / 26)) % 26]
-        $sam  = "$f.$l".ToLower()
-        $dept = if ($depts.Count) { $depts[$i % $depts.Count] } else { $null }
+      # --- the named users --------------------------------------------------------
+      $made = 0; $present = 0
+      foreach ($u in @($s.users)) {
         try {
-          if (-not (Get-ADUser -Filter "SamAccountName -eq '$sam'")) {   # already there on a rebuild
-            $new = @{
-              Name              = "$f $l"
-              GivenName         = $f
-              Surname           = $l
-              SamAccountName    = $sam
-              UserPrincipalName = "$sam@$dns"
-              AccountPassword   = $secure
-              Enabled           = $true
-              Path              = $(if ($dept -and $deptOU[$dept]) { $deptOU[$dept] } else { "CN=Users,$root" })
-            }
-            if ($dept) { $new['Department'] = $dept }
-            New-ADUser @new
-            $made++
-          }
-          $sams += $sam
-          if ($dept) { Add-ADGroupMember -Identity $dept -Members $sam }
-        } catch { $problems += "user ${sam}: $_" }
+          if (Ensure-User $u.sam $u.name $u.given $u.surname $u.dept $base $null $true) { $made++ }
+          $present++
+          if ($u.dept -and $deptOU[$u.dept]) { Add-ADGroupMember -Identity $u.dept -Members $u.sam }
+        } catch { $problems += "user $($u.sam): $_" }
       }
 
-      # --- Deliberate misconfigurations (classic attack paths) -------------------
-      $weak = @()
-      if ($Vulns) {
-        # 1. Kerberoastable service account: a user with a Service Principal Name.
-        # ${dns} needs its braces: "$dns:1433" would be read as a variable called 1433.
-        $spn = "MSSQLSvc/sql.${dns}:1433"
+      # --- the planted weaknesses -------------------------------------------------
+      foreach ($w in @($s.weaknesses)) {
         try {
-          if (-not (Get-ADUser -Filter "SamAccountName -eq 'svc-sql'")) {
-            New-ADUser -Name 'svc-sql' -SamAccountName 'svc-sql' -UserPrincipalName "svc-sql@$dns" `
-              -AccountPassword $secure -Enabled $true -Description 'SQL service account' -PasswordNeverExpires $true `
-              -Path $(if ($deptOU['IT']) { $deptOU['IT'] } else { "CN=Users,$root" })
+          switch ($w.type) {
+            'kerberoast' {
+              $pw = if ($w.password) { ConvertTo-SecureString $w.password -AsPlainText -Force } else { $base }
+              [void](Ensure-User $w.account $w.account $null $null $w.dept $pw $w.display $false)
+              Set-ADUser -Identity $w.account -ServicePrincipalNames @{ Replace = ($w.spn -replace '\{dns\}', $dns) }
+              $planted += "kerberoast $($w.account)"
+            }
+            'desc_password' {
+              [void](Ensure-User $w.account $w.account $null $null $w.dept $base "Do not change. Password: $($w.password)" $false)
+              $planted += "desc_password $($w.account)"
+            }
+            'unconstrained' {
+              [void](Ensure-User $w.account $w.account $null $null $w.dept $base $w.display $false)
+              if ($w.spn) { Set-ADUser -Identity $w.account -ServicePrincipalNames @{ Replace = ($w.spn -replace '\{dns\}', $dns) } }
+              Set-ADAccountControl -Identity $w.account -TrustedForDelegation $true
+              $planted += "unconstrained $($w.account)"
+            }
+            'asrep' {
+              Set-ADAccountControl -Identity $w.who -DoesNotRequirePreAuth $true
+              $planted += "asrep $($w.who)"
+            }
+            'genericall' {
+              Grant-Ace (Get-ADUser -Identity $w.over).DistinguishedName $w.who 'GenericAll' $null
+              $planted += "genericall $($w.who)->$($w.over)"
+            }
+            'priv_group' {
+              Add-ADGroupMember -Identity $w.group -Members $w.who
+              $planted += "priv_group $($w.who) in $($w.group)"
+            }
+            'dcsync' {
+              Grant-Ace $root $w.who $null '1131f6aa-9c07-11d1-f79f-00c04fc2dcd2'
+              Grant-Ace $root $w.who $null '1131f6ad-9c07-11d1-f79f-00c04fc2dcd2'
+              $planted += "dcsync $($w.who)"
+            }
+            'nested_admins' {
+              if (-not (Get-ADGroup -Filter "Name -eq '$($w.group)'")) {
+                New-ADGroup -Name $w.group -GroupScope Global -Path "CN=Users,$root"
+              }
+              Add-ADGroupMember -Identity 'Domain Admins' -Members $w.group
+              Add-ADGroupMember -Identity $w.group -Members $w.who
+              $planted += "nested_admins $($w.who) via $($w.group)"
+            }
           }
-          Set-ADUser -Identity 'svc-sql' -ServicePrincipalNames @{ Replace = $spn }
-          $weak += 'kerberoastable svc-sql'
-        } catch { $problems += "kerberoastable account: $_" }
-
-        # 2. AS-REP-roastable user: Kerberos pre-authentication turned off.
-        try {
-          Set-ADAccountControl -Identity $sams[0] -DoesNotRequirePreAuth $true
-          $weak += "AS-REP-roastable $($sams[0])"
-        } catch { $problems += "AS-REP-roastable user: $_" }
-
-        # 3. Over-permissive ACL: a normal user gets GenericAll over the service
-        #    account - a ready-made privilege-escalation path to practise finding.
-        try {
-          $path = "AD:\$((Get-ADUser -Identity 'svc-sql').DistinguishedName)"
-          $acl  = Get-Acl -Path $path
-          $acl.AddAccessRule((New-Object System.DirectoryServices.ActiveDirectoryAccessRule(
-            (Get-ADUser -Identity $sams[1]).SID,
-            [System.DirectoryServices.ActiveDirectoryRights]::GenericAll,
-            [System.Security.AccessControl.AccessControlType]::Allow)))
-          Set-Acl -Path $path -AclObject $acl
-          $weak += "$($sams[1]) has GenericAll over svc-sql"
-        } catch { $problems += "over-permissive ACL: $_" }
+        } catch { $problems += "$($w.type): $_" }
       }
 
       $Ansible.Changed = ($made -gt 0)
-      $Ansible.Result = @{ present = $sams.Count; wanted = $Count; made = $made; ous = $deptOU.Count
-        weak = $weak; problems = @($problems | Select-Object -First 10) }
+      $Ansible.Result = @{ present = $present; wanted = @($s.users).Count; made = $made; ous = $deptOU.Count
+        planted = $planted; weak = @($s.weaknesses).Count; problems = @($problems | Select-Object -First 12) }
   register: ad_users_result
   failed_when: false
-  no_log: true   # the password is a parameter; the report below leaves it out
+  no_log: true   # the scenario carries passwords; the report below leaves them out
 
 - name: Report what the domain was populated with
   vars:
     r: "{{ ad_users_result.result | default({}, true) }}"
   ansible.builtin.debug:
     msg: >-
-      Domain population: {{ r.present | default(0) }} of {{ ad_users_count }} users
+      Domain population: {{ r.present | default(0) }} of {{ r.wanted | default(0) }} users
       in {{ r.ous | default(0) }} department OUs.
-      Deliberate weaknesses: {{ r.weak | default([], true) | join('; ') | default('none', true) }}.
+      Planted weaknesses: {{ r.planted | default([], true) | length }}.
 
-# Shows up in red in the build log and carries on: a missing user shouldn't cost
-# you the whole range, but you should know about it.
+# Shows up in red in the build log and carries on: a missing user or weakness
+# shouldn't cost you the whole range, but you should know about it. The lab check
+# verifies each weakness independently afterwards.
 - name: Flag anything the domain is missing
   vars:
     r: "{{ ad_users_result.result | default({}, true) }}"
   ansible.builtin.fail:
     msg: >-
-      The domain is not fully populated ({{ r.present | default(0) }} of {{ ad_users_count }} users).
+      The domain is not fully populated ({{ r.present | default(0) }} of {{ r.wanted | default('?') }} users).
       {{ r.problems | default([], true) | join(' | ')
          | default((ad_users_result.error | default([], true) | map(attribute='output', default='') | join(' ')), true)
          | default('The script did not finish.', true) }}
-  when: r.present is not defined or (r.problems | default([], true) | length > 0) or (r.present | int < [ad_users_count | int, 676] | min)
+  when: r.present is not defined or (r.problems | default([], true) | length > 0) or (r.present | int < r.wanted | default(0) | int)
   ignore_errors: true

@@ -50,7 +50,8 @@ const HEALTH = { status: "warn", ts: Date.now() / 1000, checks: [
   { key: "mem", label: "Memory", status: "ok", value: "22% free", detail: "Plenty of memory free." },
   { key: "disk", label: "Disk", status: "ok", value: "67% free", detail: "Root filesystem has room." },
   { key: "load", label: "CPU load", status: "ok", value: "0.30× cores", detail: "Load is healthy." }] };
-const CATALOG = { labs: [{ blueprint: "soc-lab", title: "SOC Lab", blurb: "Blue-team detection range", kind: "lab", known: true, fields: [], note: null, single: false }], addons: [], apps: [], dfir_field: null };
+const CATALOG = { labs: [{ blueprint: "soc-lab", title: "SOC Lab", blurb: "Blue-team detection range", kind: "lab", known: true, fields: [], note: null, single: false }], addons: [], apps: [], dfir_field: null,
+  difficulties: [{ key: "easy", label: "Easy", blurb: "Gentle." }, { key: "medium", label: "Medium", blurb: "Wider." }, { key: "hard", label: "Hard", blurb: "Advanced." }, { key: "expert", label: "Expert", blurb: "Brutal." }], default_difficulty: "medium" };
 const pvm = (h2, ip, os, ram, oct, tags) => ({ name: h2, hostname: h2, ip, os, ram, octet: oct, tags: tags || [] });
 // Deliberately over-committed (needs 58, only 14 free) so the capacity meter goes red.
 const PLAN = { firewall: "segmented", router_ram: 2,
@@ -58,7 +59,7 @@ const PLAN = { firewall: "segmented", router_ram: 2,
     { label: "Tools", vlan: 50, tools: true, vms: [pvm("ghosts", "10.1.50.13", "Debian 12", 6, 13, ["ghosts"])] }],
   ram: 58, memory: { total: 62.2, available: 14 }, ram_standard: 58, ram_lean: 40, ram_profile: "standard",
   templates: [{ label: "Windows Server 2022", state: "ready" }, { label: "Debian 12", state: "ready" }],
-  estimate: { total: "45 min", templates: "", deploy: "45 min" }, domains: ["darkmatter.hq"], timezone: "Europe/London",
+  estimate: { total: "45 min", templates: "", deploy: "45 min" }, domains: ["darkmatter.hq"], timezone: "Europe/London", has_missions: true, difficulty: "medium",
   warnings: [], missing_templates: [], missing_roles: [], suggested_id: "soc-lab", existing_ids: [], default_name: "SOC Lab", addons: [], addon_na: [] };
 
 const fails = [];
