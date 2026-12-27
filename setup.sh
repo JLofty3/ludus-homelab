@@ -180,7 +180,7 @@ command -v ludus >/dev/null || die "Ludus isn't installed yet - do README step 2
 [[ -f "$LUDUS_DIR/install/.stage-3-complete" ]] \
   || die "The Ludus install hasn't finished. Watch it with: ludus-install-status"
 systemctl is-active --quiet ludus || die "The Ludus service isn't running. Check: systemctl status ludus"
-for f in lab lab-update fix-kali lib/labcore.py lib/labops.py lib/labscenario.py web/server.py web/static/index.html web/static/app.js web/static/theme.js web/static/qr.js source/source.yml source/blueprints/ad-basic/range-config.yml source/blueprints/linux-net/range-config.yml source/blueprints/sandbox/range-config.yml \
+for f in lab lab-update fix-kali lib/labcore.py lib/labops.py lib/labscenario.py web/server.py web/static/index.html web/static/app.js web/static/theme.js web/static/qr.js web/static/sw.js source/source.yml source/blueprints/ad-basic/range-config.yml source/blueprints/linux-net/range-config.yml source/blueprints/sandbox/range-config.yml \
          source/blueprints/service-minecraft/range-config.yml source/blueprints/service-jellyfin/range-config.yml source/blueprints/service-samba/range-config.yml \
          source/blueprints/detection-lab/range-config.yml web/mcp_server.py \
          source/ansible/roles/homelab_sysmon/tasks/main.yml source/ansible/roles/homelab_dfir_tools/tasks/main.yml \

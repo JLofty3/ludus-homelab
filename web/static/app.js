@@ -3436,5 +3436,10 @@
   }
 
   enablePullToRefresh();
+  // Register the service worker for a fast, offline-tolerant shell. Needs a trusted
+  // cert / secure context, so this quietly no-ops until the cert is installed.
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => { navigator.serviceWorker.register("/sw.js").catch(() => { /* needs a trusted cert */ }); });
+  }
   start();
 })();

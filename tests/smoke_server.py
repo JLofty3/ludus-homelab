@@ -195,6 +195,10 @@ def main():
     check("admin rebuild of a catalogue template -> 200 with a message",
           st == 200 and bool(json.loads(body).get("message")))
 
+    # 10) the service worker is served at the root (so its scope is the whole app)
+    st, body = call("GET", "/sw.js", auth)
+    check("GET /sw.js -> 200 service worker", st == 200 and b"addEventListener" in body)
+
     print(f"\n{'PASS' if not FAILS else 'FAIL: ' + ', '.join(FAILS)}")
     sys.exit(1 if FAILS else 0)
 

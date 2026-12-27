@@ -2651,6 +2651,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         if path == "/ca.crt":
             return self._send_ca()
+        if path == "/sw.js":
+            return self._send_sw()
         if not path.startswith("/api/"):
             return self._static(path)
         self._api("GET", path)
@@ -2696,6 +2698,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not chunk:
                 break
             remaining -= len(chunk)
+
+    def _send_sw(self):
+        # Served from the root (not /static/) so the worker's scope is the whole app.
+        try:
+            with open(os.path.join(STATIC_DIR, "sw.js"), "rb") as fh:
+                body = fh.read()
+        except OSError:
+            return self._error(404, "Not found.")
+        self._send(200, body, "application/javascript; charset=utf-8", {"Service-Worker-Allowed": "/"})
 
     def _send_ca(self):
         # The local CA's public certificate, offered for download so it can be

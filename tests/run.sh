@@ -17,7 +17,7 @@ step() {
 }
 
 step "python syntax"   python3 -m py_compile lib/labcore.py lib/labops.py lib/labscenario.py web/server.py web/mcp_server.py
-step "js syntax"       bash -c 'for f in web/static/app.js web/static/qr.js; do node --check "$f" || exit 1; done'
+step "js syntax"       bash -c 'for f in web/static/app.js web/static/qr.js web/static/sw.js; do node --check "$f" || exit 1; done'
 step "theme syntax"    node --check web/static/theme.js
 step "shell syntax"    bash -c 'for f in setup.sh lab-update tools/bake-template.sh; do bash -n "$f" || exit 1; done'
 step "range configs"   python3 tests/validate_range_configs.py

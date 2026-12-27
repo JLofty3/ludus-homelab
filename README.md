@@ -101,7 +101,10 @@ and the session sticks around (it even survives a server restart or update).
 On a phone it behaves like a native app: a **bottom tab bar** (Labs, Missions,
 Build, Connect, and More) within thumb reach, the machine and template tables
 reflow into **cards** instead of scrolling sideways, **pull down to refresh** a
-list, and key actions give a light **haptic** tap.
+list, and key actions give a light **haptic** tap. A **service worker** caches the
+app shell once the certificate is trusted, so it loads instantly and rides out a
+flaky signal; tapping a [phone alert](#phone-alerts) opens straight to the lab it's
+about.
 
 To stop the certificate warning on every visit, install the node's certificate
 once from **Connect -> Trust this site on your devices** (see [Trusting the site
