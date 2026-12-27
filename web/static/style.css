@@ -1324,3 +1324,13 @@ a.att-chip:hover { filter: brightness(1.15); }
   .deploy-pipe .dp-conn { display: none; }   /* chips wrap as a clean group, no stray connectors */
   .dp-stage { font-size: 0.82rem; padding: 6px 11px; }
 }
+
+/* ---------- phone polish: fit the smallest screens ---------- */
+@media (max-width: 640px) {
+  /* danger-zone: stack the confirm input full-width instead of forcing 290px */
+  .danger-action { flex-direction: column; align-items: stretch; }
+  .danger-confirm { min-width: 0; flex-basis: auto; }
+  /* modals: trim padding and drop oversized min-widths so nothing overflows at 320px */
+  .modal-backdrop { padding: 12px; }
+  .rp-modal, .sc-help { min-width: 0; }
+}

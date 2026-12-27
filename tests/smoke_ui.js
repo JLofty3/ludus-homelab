@@ -15,6 +15,7 @@ const SESSION = { user: "JL", node: "jloftus", version: "1.30.1", admin: true, f
 const OV = { node: "jloftus", memory: { total: 64, available: 14 }, templates: { ready: 7 },
   storage: { total: 930, available: 620 }, cpu: { cores: 16 }, monitoring: true, labs: 1, update: { available: true, latest: "9.9.9" } };
 const LABS = { labs: [{ id: "lab", name: "", state: "SUCCESS", state_label: "Deployed", number: 1, vms: 6, on: true, vms_on: 6, last: "2026-12-17T22:00:00Z" }], memory: { total: 64, available: 14 } };
+const TEMPLATES = { templates: [{ template: "win2022-server-x64-template", label: "Windows Server 2022", state: "ready", rebuildable: true }, { template: "debian-12-x64-server-template", label: "Debian 12", state: "not built", rebuildable: true }], available: [] };
 const mkvm = (n, ip, fam, dc, dom) => ({ name: n, ip, on: true, router: n.includes("router"), family: fam, is_dc: !!dc,
   os: fam === "windows" ? (dc ? "Windows Server 2022" : "Windows 11") : "Debian 12", domain: dom || null,
   default_account: fam === "windows" ? "localuser" : "debian", can_reset: !n.includes("router"), id: 100 + n.length });
@@ -98,6 +99,8 @@ async function step(name, page, fn) {
     else if (u.match(/\/stats/)) body = { enabled: true, vms: DETAIL.vms.map((v, i) => ({ id: 100 + i, name: v.name, on: true, status: "running", metrics: false })), metrics_error: null };
     else if (u.match(/\/log/)) body = { text: "" };
     else if (u.match(/\/api\/jobs\//)) body = { status: "done", message: "Range lab removed." };
+    else if (u.match(/\/api\/templates\/log/)) body = { text: "" };
+    else if (u.includes("/api/templates")) body = TEMPLATES;
     else if (u.match(/\/api\/labs\/[^/]+\/action/)) body = { message: "Deleting the lab.", job: "jdel" };
     else if (u.match(/\/api\/labs\/[^/]+$/)) body = DETAIL;
     else if (u.includes("/api/labs")) body = LABS;
@@ -297,9 +300,9 @@ async function step(name, page, fn) {
   });
 
   await step("phone width: nothing wider than the screen", p, async () => {
-    for (const width of [360, 402]) {
+    for (const width of [320, 360, 402]) {
       await p.setViewportSize({ width, height: 860 });
-      for (const v of ["labs/lab", "build", "updates", "about"]) {
+      for (const v of ["labs/lab", "missions", "build", "connect", "templates", "updates", "about"]) {
         await p.goto(`${BASE}/static/index.html#/${v}`, { waitUntil: "networkidle" });
         await p.waitForTimeout(300);
         const w = await p.evaluate(() => document.documentElement.scrollWidth);
@@ -310,6 +313,12 @@ async function step(name, page, fn) {
       if (box.x < 0 || box.x + box.width > width) throw new Error(`colour picker runs off a ${width}px screen`);
       await p.keyboard.press("Escape");
     }
+    // landscape phone: still no horizontal overflow, bottom bar present
+    await p.setViewportSize({ width: 740, height: 360 });
+    await p.goto(`${BASE}/static/index.html#/labs/lab`, { waitUntil: "networkidle" });
+    await p.waitForTimeout(300);
+    const lw = await p.evaluate(() => document.documentElement.scrollWidth);
+    if (lw > 740) throw new Error(`landscape phone overflows: ${lw}px`);
     await p.setViewportSize({ width: 1280, height: 900 });
   });
 
