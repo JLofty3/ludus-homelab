@@ -95,6 +95,11 @@ in Safari (iOS) or Chrome (Android), use **Share -> Add to Home Screen**: it get
 its own icon and opens full-screen like an app, so you can power labs on and off,
 watch a build, or check the node from the sofa.
 
+On a phone it behaves like a native app: a **bottom tab bar** (Labs, Missions,
+Build, Connect, and More) within thumb reach, the machine and template tables
+reflow into **cards** instead of scrolling sideways, **pull down to refresh** a
+list, and key actions give a light **haptic** tap.
+
 To stop the certificate warning on every visit, install the node's certificate
 once from **Connect -> Trust this site on your devices** (see [Trusting the site
 on your devices](#trusting-the-site-on-your-devices)).

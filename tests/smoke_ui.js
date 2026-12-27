@@ -264,6 +264,23 @@ async function step(name, page, fn) {
     const after = await read();
     if (JSON.stringify(after) !== JSON.stringify(before)) throw new Error("picking Ice did not restore the original look");
   });
+  await step("phone bottom tab bar + More sheet", p, async () => {
+    await p.setViewportSize({ width: 390, height: 844 });
+    await p.goto(`${BASE}/static/index.html#/labs`, { waitUntil: "networkidle" });
+    await p.waitForSelector(".botnav");
+    const tabs = await p.locator(".botnav-tab").count();
+    if (tabs !== 5) throw new Error(`expected 5 bottom tabs, got ${tabs}`);
+    if (await p.locator("header .nav").isVisible()) throw new Error("top nav strip should be hidden at phone width");
+    const active = await p.locator(".botnav-tab[aria-current=page] .botnav-label").innerText();
+    if (active !== "Labs") throw new Error(`active bottom tab is "${active}", expected "Labs"`);
+    await p.click("#botnav-more");
+    await p.waitForSelector(".more-sheet");
+    if (await p.locator(".sheet-row").count() < 3) throw new Error("More sheet has too few rows");
+    await p.keyboard.press("Escape");
+    await p.waitForSelector(".more-sheet", { state: "detached" });
+    await p.setViewportSize({ width: 1280, height: 900 });
+  });
+
   await step("phone width: nothing wider than the screen", p, async () => {
     for (const width of [360, 402]) {
       await p.setViewportSize({ width, height: 860 });

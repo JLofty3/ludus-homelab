@@ -54,6 +54,10 @@
   }
   // A table that scrolls sideways on a narrow screen instead of overflowing it.
   function scrollTable(...kids) { return h("div", { class: "table-wrap" }, h("table", {}, ...kids)); }
+  // Like scrollTable, but the table collapses into stacked cards on phones (see the
+  // table.cardify CSS). Tag each body <td> with data-label="Column" so the card view
+  // can show "Column: value"; the first cell is treated as the card's title.
+  function cardTable(...kids) { return h("div", { class: "table-wrap" }, h("table", { class: "cardify" }, ...kids)); }
 
   // ---------------------------------------------------------------- icons
   // Original line glyphs, drawn on a 24x24 grid. Not any product's logo.
@@ -107,6 +111,7 @@
     bookmark: [["path", { d: "M6 3.5h12v17l-6-4.5-6 4.5z" }]],
     info: [["circle", { cx: 12, cy: 12, r: 9 }], ["path", { d: "M12 11v5.5" }], ["circle", { cx: 12, cy: 7.8, r: 1, fill: "currentColor", stroke: "none" }]],
     chip: [["rect", { x: 6, y: 6, width: 12, height: 12, rx: 1.5 }], ["rect", { x: 9.5, y: 9.5, width: 5, height: 5, rx: 0.8 }], ["path", { d: "M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2" }]],
+    more: [["circle", { cx: 5, cy: 12, r: 1.5, fill: "currentColor", stroke: "none" }], ["circle", { cx: 12, cy: 12, r: 1.5, fill: "currentColor", stroke: "none" }], ["circle", { cx: 19, cy: 12, r: 1.5, fill: "currentColor", stroke: "none" }]],
   };
 
   function icon(name, cls) {
@@ -426,11 +431,16 @@
     return null;
   }
 
+  // A short haptic tick on phones that support it (no-op elsewhere). Kept subtle:
+  // a single tick for ordinary feedback, a short pattern for a success.
+  function haptic(pattern) { try { if (navigator.vibrate) navigator.vibrate(pattern); } catch { /* unsupported */ } }
+
   function toast(message, kind) {
     const t = h("div", { class: "toast" + (kind === "bad" ? " bad" : ""), text: message });
     toasts.append(t);
     while (toasts.children.length > 3) toasts.firstElementChild.remove();
     setTimeout(() => t.remove(), kind === "bad" ? 9000 : 5000);
+    haptic(kind === "bad" ? [16, 40, 16] : 10);
   }
 
   async function copy(text) {
@@ -546,6 +556,12 @@
           nav.append(h("span", { class: "update-badge", title: "Update available" + (up.latest ? ` (v${up.latest})` : "") }, "Update"));
         } else if (!state.updateReady && b) { b.remove(); }
       }
+      const more = document.getElementById("botnav-more");   // mirror it on the phone "More" tab
+      if (more) {
+        let dot = more.querySelector(".botnav-dot");
+        if (state.updateReady && !dot) { more.append(h("span", { class: "botnav-dot", "aria-label": "Update available" })); }
+        else if (!state.updateReady && dot) { dot.remove(); }
+      }
     } catch { /* the meters are a nicety */ }
     try {
       const hp = await api("GET", "/api/health");
@@ -592,7 +608,54 @@
     );
     const main = h("main", { id: "main" }, content);
     if (active !== lastSection) { main.classList.add("view-enter"); lastSection = active; }
-    app.replaceChildren(header, main);
+    app.replaceChildren(header, main, bottomNav(active));
+  }
+
+  // On phones the top nav strip is replaced by a fixed bottom tab bar: the primary
+  // destinations within thumb reach, with the rest (and admin pages) behind "More".
+  // Hidden on desktop via CSS, so it costs nothing there.
+  const MORE_KEYS = ["templates", "red", "people", "updates", "about"];
+  function bottomNav(active) {
+    const tab = (hash, label, key, glyph) => h("a",
+      { href: hash, class: "botnav-tab", "aria-current": active === key ? "page" : false },
+      icon(glyph), h("span", { class: "botnav-label", text: label }));
+    const more = h("button",
+      { id: "botnav-more", class: "botnav-tab", type: "button", "aria-haspopup": "dialog",
+        "aria-current": MORE_KEYS.includes(active) ? "page" : false },
+      icon("more"), h("span", { class: "botnav-label", text: "More" }));
+    if (state.updateReady) more.append(h("span", { class: "botnav-dot", "aria-label": "Update available" }));
+    more.addEventListener("click", () => moreSheet(active));
+    return h("nav", { class: "botnav", "aria-label": "Sections" },
+      tab("#/labs", "Labs", "labs", "grid"),
+      tab("#/missions", "Missions", "missions", "flag"),
+      tab("#/build", "Build", "build", "build"),
+      tab("#/connect", "Connect", "connect", "connect"),
+      more);
+  }
+
+  // The "More" bottom sheet: secondary + admin destinations, plus sign out.
+  function moreSheet(active) {
+    const row = (hash, label, key, glyph, badge) => {
+      const a = h("a", { href: hash, class: "sheet-row" + (active === key ? " is-current" : "") },
+        icon(glyph), h("span", { class: "sheet-row-label", text: label }), badge || null);
+      a.addEventListener("click", () => sheet.close());
+      return a;
+    };
+    const rows = [
+      row("#/templates", "Templates", "templates", "stack"),
+      state.admin ? row("#/red", "Red", "red", "spark") : null,
+      state.admin ? row("#/people", "People", "people", "people") : null,
+      row("#/updates", "Updates", "updates", "download",
+        state.updateReady ? h("span", { class: "update-badge" }, "Update") : null),
+      row("#/about", "About", "about", "info"),
+    ].filter(Boolean);
+    const out = h("button", { class: "sheet-row sheet-signout", type: "button" },
+      icon("power"), h("span", { class: "sheet-row-label", text: "Sign out" }));
+    out.addEventListener("click", () => { sheet.close(); signOut(); });
+    const sheet = modal(h("div", { class: "more-sheet" },
+      h("div", { class: "sheet-grip", "aria-hidden": "true" }),
+      h("h2", { class: "sheet-title", text: "More" }),
+      h("div", { class: "sheet-rows" }, ...rows, out)));
   }
 
   // ---------------------------------------------------------------- sign in
@@ -681,6 +744,48 @@
     route();
   }
   window.addEventListener("hashchange", route);
+
+  // Pull down from the very top of a list to refresh it (phones). Re-runs the current
+  // view, which reloads its data. Scoped to the data lists so it never wipes a half-filled
+  // form, and bows out for open sheets, the network map, and normal mid-page scrolling.
+  const PTR_SECTIONS = ["labs", "missions", "templates"];
+  function enablePullToRefresh() {
+    if (!("ontouchstart" in window)) return;
+    const ind = h("div", { class: "ptr", "aria-hidden": "true" }, icon("refresh", "ptr-ico"));
+    document.body.appendChild(ind);
+    let startY = 0, active = false, dist = 0, running = false;
+    const THRESH = 88, place = (y) => { ind.style.transform = `translateX(-50%) translateY(${y}px)`; };
+    const resolve = () => { ind.classList.remove("ptr-armed", "ptr-run"); ind.style.opacity = ""; place(0); };
+    const section = () => (location.hash || "").split("/")[1] || "build";
+    document.addEventListener("touchstart", (e) => {
+      active = false;
+      if (running || window.scrollY > 4 || e.touches.length !== 1) return;
+      if (!PTR_SECTIONS.includes(section())) return;
+      if (document.querySelector(".modal-backdrop") || e.target.closest(".netmap, .log")) return;
+      startY = e.touches[0].clientY; active = true; dist = 0;
+    }, { passive: true });
+    document.addEventListener("touchmove", (e) => {
+      if (!active) return;
+      dist = e.touches[0].clientY - startY;
+      if (dist <= 0 || window.scrollY > 4) { active = false; resolve(); return; }
+      e.preventDefault();                                   // take over the gesture
+      const pull = Math.min(130, dist * 0.55);
+      ind.style.opacity = Math.min(1, pull / THRESH); place(pull);
+      ind.classList.toggle("ptr-armed", pull >= THRESH);
+    }, { passive: false });
+    const end = () => {
+      if (!active) return;
+      active = false;
+      if (Math.min(130, dist * 0.55) >= THRESH) {
+        running = true; haptic(14);
+        ind.classList.remove("ptr-armed"); ind.classList.add("ptr-run"); place(54);
+        route();                                            // re-render + reload the current view
+        setTimeout(() => { running = false; resolve(); }, 700);
+      } else { resolve(); }
+    };
+    document.addEventListener("touchend", end);
+    document.addEventListener("touchcancel", () => { active = false; resolve(); });
+  }
 
   // Keyboard shortcuts: press "g" then a letter to jump between sections, "?" for
   // help. Ignored while typing, when a modal is open, or before sign-in.
@@ -1927,16 +2032,16 @@
       const anyConn = lab.vms.some((v) => !v.router);
       const cols = anyConn ? ["VM", "IP", "Power", "Connect"] : ["VM", "IP", "Power"];
       tableBox.replaceChildren(lab.vms.length
-        ? scrollTable(h("thead", {}, h("tr", {}, cols.map((t) => h("th", { text: t })))),
+        ? cardTable(h("thead", {}, h("tr", {}, cols.map((t) => h("th", { text: t })))),
           h("tbody", {}, lab.vms.map((v) => {
             const cells = [
               h("td", {}, h("span", { class: "vm-name" }, vmIcon(v),
                 h("span", { text: v.name }), v.router ? h("span", { class: "muted small", text: "router" }) : null)),
-              h("td", {}, v.ip ? h("span", { class: "copyable", title: "Copy", onclick: () => copy(v.ip), text: v.ip }) : "-"),
-              h("td", {}, h("span", { class: "dot" + (v.on ? " on" : "") }), v.on ? "On" : "Off"),
+              h("td", { "data-label": "IP" }, v.ip ? h("span", { class: "copyable", title: "Copy", onclick: () => copy(v.ip), text: v.ip }) : "-"),
+              h("td", { "data-label": "Power" }, h("span", { class: "dot" + (v.on ? " on" : "") }), v.on ? "On" : "Off"),
             ];
             if (anyConn) {
-              cells.push(h("td", {}, v.router ? null
+              cells.push(h("td", { "data-label": "Connect" }, v.router ? null
                 : h("button", { class: "btn btn-quiet btn-sm", type: "button", title: "Show login details",
                     onclick: () => connectModal(v) }, icon("connect"), "Connect")));
             }
@@ -1946,11 +2051,11 @@
 
       toolsPanel.hidden = !lab.tools.length;
       toolsPanel.replaceChildren(h("h3", { text: "Security tools" }),
-        scrollTable(h("thead", {}, h("tr", {}, ["Tool", "Address", "Username", "Password"].map((t) => h("th", { text: t })))),
+        cardTable(h("thead", {}, h("tr", {}, ["Tool", "Address", "Username", "Password"].map((t) => h("th", { text: t })))),
           h("tbody", {}, lab.tools.map((t) => h("tr", {}, h("td", {}, h("span", { class: "vm-name" }, toolLogo(t.label), h("span", { text: t.label }))),
-            h("td", {}, t.url.startsWith("http") ? h("a", { href: t.url, target: "_blank", rel: "noopener", text: t.url }) : `RDP to ${t.ip}`),
-            h("td", { text: t.username }),
-            h("td", {}, h("span", { class: "copyable", title: "Copy", onclick: () => copy(t.password), text: t.password })))))),
+            h("td", { "data-label": "Address" }, t.url.startsWith("http") ? h("a", { href: t.url, target: "_blank", rel: "noopener", text: t.url }) : `RDP to ${t.ip}`),
+            h("td", { "data-label": "Username", text: t.username }),
+            h("td", { "data-label": "Password" }, h("span", { class: "copyable", title: "Copy", onclick: () => copy(t.password), text: t.password })))))),
         h("p", { class: "help", text: "Connect with WireGuard first (see Connect). HTTPS tools use self-signed certificates, so your browser will warn once; CALDERA and GHOSTS are plain HTTP." }));
     };
 
@@ -2284,7 +2389,7 @@
     const play = (button, m, what, busy) => act(button, async () => {
       const d = await api("POST", url, { mission: m.id, do: what, answer: typed[m.id] || "" });
       notes[m.id] = d.correct === false ? d.note : "";
-      if (d.correct) { justSolved = m.id; const now = d.missions.find((x) => x.id === m.id); toast(`Solved. +${now.earned} points.`); }
+      if (d.correct) { justSolved = m.id; const now = d.missions.find((x) => x.id === m.id); toast(`Solved. +${now.earned} points.`); haptic([12, 60, 30]); }
       draw(d);
     }, busy);
 
@@ -2373,9 +2478,9 @@
         text: notBuilt.length ? `Build ${plural(notBuilt.length, "template")} that ${notBuilt.length === 1 ? "isn't" : "aren't"} built` : "Everything is built or building" });
       all.addEventListener("click", () => act(all, async () => { toast((await api("POST", "/api/templates/build", { all: true })).message); await draw(); }, "Starting"));
       table.replaceChildren(h("div", { class: "detail-head" }, h("h3", { text: "On this node" }), all),
-        scrollTable(h("thead", {}, h("tr", {}, ["Operating system", "Template", "Status"].map((t) => h("th", { text: t })).concat(h("th", { "aria-label": "Actions" })))),
-          h("tbody", {}, d.templates.map((t) => h("tr", {}, h("td", {}, h("span", { class: "vm-name" }, logo(osKey(t.template), "k-" + (osKey(t.template) === "windows" ? "windows" : osKey(t.template) === "kali" ? "kali" : "linux")), h("span", { text: t.label }))), h("td", { class: "muted", text: t.template }),
-            h("td", {}, t.state === "building" ? buildBar(t)
+        cardTable(h("thead", {}, h("tr", {}, ["Operating system", "Template", "Status"].map((t) => h("th", { text: t })).concat(h("th", { "aria-label": "Actions" })))),
+          h("tbody", {}, d.templates.map((t) => h("tr", {}, h("td", {}, h("span", { class: "vm-name" }, logo(osKey(t.template), "k-" + (osKey(t.template) === "windows" ? "windows" : osKey(t.template) === "kali" ? "kali" : "linux")), h("span", { text: t.label }))), h("td", { class: "muted", "data-label": "Template", text: t.template }),
+            h("td", { "data-label": "Status" }, t.state === "building" ? buildBar(t)
               : h("span", { class: "state " + (t.state === "ready" ? "state-ready" : "state-missing"),
                 text: t.state === "ready" ? "Ready" : "Not built" })),
             h("td", { class: "row-actions" }, templateAction(t, draw)))))));
@@ -2579,8 +2684,8 @@
         h("p", { text: "On the lab's page, hit Connect on any VM for its address and logins (copy-ready). Windows: open Remote Desktop and connect to that IP. Linux: SSH. Kali's desktop: https://<kali IP>:8444 in your browser." })),
       h("div", { class: "panel" },
         h("h3", { text: "Default logins" }),
-        scrollTable(h("thead", {}, h("tr", {}, ["Machine", "Username", "Password"].map((t) => h("th", { text: t })))),
-          h("tbody", {}, creds.map(([m, u, p]) => h("tr", {}, h("td", { text: m }), h("td", { text: u }), h("td", { text: p }))))),
+        cardTable(h("thead", {}, h("tr", {}, ["Machine", "Username", "Password"].map((t) => h("th", { text: t })))),
+          h("tbody", {}, creds.map(([m, u, p]) => h("tr", {}, h("td", { text: m }), h("td", { "data-label": "Username", text: u }), h("td", { "data-label": "Password", text: p }))))),
         h("p", { class: "help", text: "Security tool logins (Kibana, Wazuh, Velociraptor) are on each lab's page. These passwords are deliberately weak: keep labs on their private networks." })),
       state.admin ? alertsPanel() : null,
       certPanel(),
@@ -3261,5 +3366,6 @@
     load();
   }
 
+  enablePullToRefresh();
   start();
 })();
