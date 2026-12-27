@@ -1184,9 +1184,12 @@ def labs_payload():
     items = []
     for r in ranges():
         state = r.get("rangeState") or "NEVER DEPLOYED"
+        vmlist = r.get("VMs") or []
+        on_count = sum(1 for v in vmlist if v.get("poweredOn"))
         items.append({"id": r.get("rangeID"), "name": r.get("name") or "", "number": r.get("rangeNumber"),
                       "state": state, "state_label": STATE_WORDS.get(state, state.title()),
-                      "vms": r.get("numberOfVMs", len(r.get("VMs") or [])),
+                      "vms": r.get("numberOfVMs", len(vmlist)),
+                      "on": on_count > 0, "vms_on": on_count,
                       "testing": bool(r.get("testingEnabled")), "last": r.get("lastDeployment")})
     total, avail = core.host_memory_gb()
     return {"labs": items, "memory": {"total": total, "available": avail}}

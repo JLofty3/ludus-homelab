@@ -14,7 +14,7 @@ const { chromium } = require(PW);
 const SESSION = { user: "JL", node: "jloftus", version: "1.30.1", admin: true, first_run: false };
 const OV = { node: "jloftus", memory: { total: 64, available: 14 }, templates: { ready: 7 },
   storage: { total: 930, available: 620 }, cpu: { cores: 16 }, monitoring: true, labs: 1, update: { available: true, latest: "9.9.9" } };
-const LABS = { labs: [{ id: "lab", name: "", state: "SUCCESS", state_label: "Deployed", number: 1, vms: 6, last: "2026-12-17T22:00:00Z" }], memory: { total: 64, available: 14 } };
+const LABS = { labs: [{ id: "lab", name: "", state: "SUCCESS", state_label: "Deployed", number: 1, vms: 6, on: true, vms_on: 6, last: "2026-12-17T22:00:00Z" }], memory: { total: 64, available: 14 } };
 const mkvm = (n, ip, fam, dc, dom) => ({ name: n, ip, on: true, router: n.includes("router"), family: fam, is_dc: !!dc,
   os: fam === "windows" ? (dc ? "Windows Server 2022" : "Windows 11") : "Debian 12", domain: dom || null,
   default_account: fam === "windows" ? "localuser" : "debian", can_reset: !n.includes("router"), id: 100 + n.length });
@@ -107,6 +107,12 @@ async function step(name, page, fn) {
   await step("labs list + detail (table)", p, async () => {
     await p.goto(`${BASE}/static/index.html#/labs/lab`, { waitUntil: "networkidle" });
     await p.waitForSelector(".vm-panel", { timeout: 5000 });
+  });
+  await step("per-lab power toggle on the list", p, async () => {
+    await p.waitForSelector(".lab-row .lab-power.is-on");   // built + powered-on lab shows an on toggle
+    await p.click(".lab-row .lab-power");                   // one-tap toggle; must not navigate into the lab
+    await p.waitForTimeout(200);
+    if (!/#\/labs\/lab$/.test(p.url())) throw new Error(`power toggle changed the route to ${p.url()}`);
   });
   await step("toggle to network map", p, async () => {
     await p.click('.vm-viewtoggle label:has-text("Map")');

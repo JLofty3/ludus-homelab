@@ -1496,10 +1496,29 @@
   }
 
   // ---------------------------------------------------------------- labs
+  // A glanceable "what needs attention" strip above the labs list: failed builds,
+  // labs left powered on, and an available update. Shows only actionable items, and
+  // nothing at all when everything's quiet.
+  function attentionStrip(labs) {
+    const failed = labs.filter((l) => l.state === "ERROR");
+    const on = labs.filter((l) => l.on && l.state === "SUCCESS");
+    const chips = [];
+    if (failed.length) chips.push({ kind: "bad", ico: "warning", text: `${plural(failed.length, "lab")} failed to build`, href: `#/labs/${encodeURIComponent(failed[0].id)}` });
+    if (on.length) chips.push({ kind: "warn", ico: "power", text: `${plural(on.length, "lab")} powered on` });
+    if (state.updateReady) chips.push({ kind: "info", ico: "download", text: "Update available", href: "#/updates" });
+    if (!chips.length) return null;
+    return h("div", { class: "attention" }, chips.map((c) => {
+      const kids = [icon(c.ico), h("span", { text: c.text })];
+      return c.href ? h("a", { class: `att-chip att-${c.kind}`, href: c.href }, ...kids)
+        : h("span", { class: `att-chip att-${c.kind}` }, ...kids);
+    }));
+  }
+
   async function viewLabs(selected) {
     const list = h("div", { class: "lab-list", "aria-label": "Labs" });
+    const attn = h("div", { class: "attention-wrap" });
     const detail = h("section", { class: "detail", "aria-live": "off" });
-    const labsEl = h("div", { class: "labs" }, h("div", { class: "field" }, h("h1", { text: "My labs" }), list), detail);
+    const labsEl = h("div", { class: "labs" }, h("div", { class: "field" }, h("h1", { text: "My labs" }), attn, list), detail);
     shell("labs", labsEl);
     let listSig = null;
     const drawList = async () => {
@@ -1523,15 +1542,40 @@
         history.replaceState(history.state, "", "#/labs/" + encodeURIComponent(selected));
       }
       // Only rebuild the list when it actually changed, so it doesn't churn every 8s.
-      const sig = JSON.stringify([selected, data.labs.map((l) => [l.id, l.state, l.state_label, l.name, l.vms, l.number, l.testing])]);
+      const sig = JSON.stringify([selected, state.updateReady, data.labs.map((l) => [l.id, l.state, l.state_label, l.name, l.vms, l.on, l.number, l.testing])]);
       if (sig !== listSig) {
         listSig = sig;
-        list.replaceChildren(...data.labs.map((l) => h("a", { class: "lab-row", href: `#/labs/${encodeURIComponent(l.id)}`,
-          "aria-current": l.id === selected ? "true" : false },
-          h("span", { class: "id", text: l.id }), h("span", { class: `pill pill-${l.state.split(" ")[0]}`, text: l.state_label }),
-          h("span", { class: "sub", text: `${l.name ? l.name + ". " : ""}${plural(l.vms, "VM")}, 10.${l.number}.0.0/16${l.testing ? ", testing mode on" : ""}` }))));
+        attn.replaceChildren(); const strip = attentionStrip(data.labs); if (strip) attn.append(strip);
+        list.replaceChildren(...data.labs.map((l) => h("div", { class: "lab-row" + (l.id === selected ? " is-current" : "") },
+          h("a", { class: "lab-row-main", href: `#/labs/${encodeURIComponent(l.id)}`, "aria-current": l.id === selected ? "true" : false },
+            h("span", { class: "id", text: l.id }), h("span", { class: `pill pill-${l.state.split(" ")[0]}`, text: l.state_label }),
+            h("span", { class: "sub", text: `${l.name ? l.name + ". " : ""}${plural(l.vms, "VM")}, 10.${l.number}.0.0/16${l.testing ? ", testing mode on" : ""}` })),
+          labPowerToggle(l))));
       }
     };
+    // A one-tap power toggle on each built lab, so "is it on? turn it off" doesn't need
+    // opening the lab. State lags a little (the VMs take time to change), so the poll
+    // reconciles the on/off colour.
+    function labPowerToggle(l) {
+      if (l.state !== "SUCCESS") return null;
+      const on = !!l.on;
+      const btn = h("button", { class: "lab-power" + (on ? " is-on" : ""), type: "button",
+        title: on ? "Power off" : "Power on", "aria-label": (on ? "Power off " : "Power on ") + l.id }, icon("power"));
+      btn.addEventListener("click", async (e) => {
+        e.preventDefault(); e.stopPropagation();
+        if (btn.disabled) return;
+        btn.disabled = true; btn.classList.add("busy");
+        try {
+          await api("POST", `/api/labs/${encodeURIComponent(l.id)}/action`, { action: on ? "power_off" : "power_on" });
+          haptic(14);
+          toast(on ? `Powering off ${l.id}…` : `Powering on ${l.id}…`);
+          listSig = null;            // force the next poll to redraw with fresh state
+          drawList();
+        } catch (err) { toast(err.message, "bad"); }
+        btn.disabled = false; btn.classList.remove("busy");
+      });
+      return btn;
+    }
     await drawList();
     every(8000, drawList);
     if (selected) labDetail(selected, detail);
@@ -2387,6 +2431,23 @@
   }
 
   // ---------------------------------------------------------------- missions
+  // On phones each track becomes a swipeable, snap-scrolling carousel: one mission
+  // at a time with position dots. On desktop the wrapper is inert and the grid shows
+  // as usual (dots hidden by CSS). CSS scroll-snap does the swiping - no gesture JS.
+  function missionCarousel(cards) {
+    const grid = h("div", { class: "mission-grid" }, cards);
+    if (cards.length < 2) return grid;
+    const dots = h("div", { class: "mission-dots", "aria-hidden": "true" }, cards.map(() => h("span", { class: "mdot" })));
+    const sync = () => {
+      const w = grid.clientWidth || 1;
+      const i = Math.max(0, Math.min(cards.length - 1, Math.round(grid.scrollLeft / w)));
+      [...dots.children].forEach((d, k) => d.classList.toggle("on", k === i));
+    };
+    grid.addEventListener("scroll", () => requestAnimationFrame(sync), { passive: true });
+    requestAnimationFrame(sync);
+    return h("div", { class: "mission-carousel" }, dots, grid);
+  }
+
   async function viewMissions(selected) {
     const body = h("div", { class: "missions" }, loadingBar("Finding your missions…", true));
     const pick = h("div", {});
@@ -2464,7 +2525,7 @@
               h("span", { text: r.user }), h("b", { text: String(r.score) })))) : null,
             h("div", { class: "mission-actions" }, reshuffleButton(lab.id), livefireControl(lab.id, d.livefire))),
           ...tracks.map((t) => h("section", { class: "mission-track" }, h("h2", { text: t }),
-            h("div", { class: "mission-grid" }, d.missions.filter((m) => m.track === t).map(card)))),
+            missionCarousel(d.missions.filter((m) => m.track === t).map(card)))),
           d.debrief && d.debrief.length ? debriefPanel(d.debrief) : null].filter(Boolean));
       justSolved = null;
       if (active && document.getElementById(active)) document.getElementById(active).focus();

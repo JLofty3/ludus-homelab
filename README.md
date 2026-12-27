@@ -106,6 +106,11 @@ app shell once the certificate is trusted, so it loads instantly and rides out a
 flaky signal; tapping a [phone alert](#phone-alerts) opens straight to the lab it's
 about.
 
+The labs list carries a one-tap **power toggle** on each lab (is it on? turn it
+off — without opening it) and a **"what needs attention"** strip at the top
+(failed builds, labs left powered on, an available update). Missions become a
+**swipeable deck** — one at a time per track, with position dots.
+
 To stop the certificate warning on every visit, install the node's certificate
 once from **Connect -> Trust this site on your devices** (see [Trusting the site
 on your devices](#trusting-the-site-on-your-devices)).
