@@ -27,15 +27,35 @@ import labcore as core          # noqa: E402
 
 # --- stub Ludus so nothing touches the network ----------------------------------
 _SOURCES = [{"sourceID": "ludus-source-bsl"}, {"sourceID": "GOAD"}]
+# Installed templates as {name: built?}. Stateful so a rebuild's rm -> build path is
+# really exercised: rm drops the name, build re-adds it as not-yet-built.
+_TEMPLATES = {"win2025-server-x64-tpm-template": True}
 
 
 def _fake_json(*args, **kwargs):
-    if list(args[:2]) == ["source", "list"]:
+    head = list(args[:2])
+    if head == ["source", "list"]:
         return list(_SOURCES)
+    if head == ["templates", "list"]:
+        return [{"name": n, "built": b} for n, b in _TEMPLATES.items()]
     return []
 
 
+def _arg_after(args, flag):
+    a = list(args)
+    i = a.index(flag) if flag in a else -1
+    return a[i + 1] if 0 <= i < len(a) - 1 else ""
+
+
 def _fake_run(args, timeout=900):
+    head = list(args[:2])
+    if head == ["templates", "rm"]:
+        for n in _arg_after(args, "-n").split(","):
+            _TEMPLATES.pop(n.strip(), None)
+    elif head == ["templates", "build"]:
+        for n in _arg_after(args, "-n").split(","):
+            if n.strip():
+                _TEMPLATES[n.strip()] = False   # queued, not built yet
     class P:
         returncode = 0
         stdout = "{}"
@@ -159,6 +179,21 @@ def main():
     check("POST a bad webhook -> 400", st == 400)
     player = {"X-Lab-Request": "1", "Cookie": f"{server.COOKIE}={server.new_session('player', False)}"}
     check("alerts are admin-only", call("GET", "/api/alerts", player)[0] == 403 and call("POST", "/api/alerts/test", player, body=b"{}")[0] == 403)
+    playerjs = {**player, "Content-Type": "application/json"}
+
+    # 9) templates: rebuild is admin-only, catalogue-guarded, and drives rm -> build
+    st, body = call("GET", "/api/templates", auth)
+    tp = json.loads(body) if st == 200 else {}
+    win = next((t for t in tp.get("templates", []) if t["template"] == "win2025-server-x64-tpm-template"), None)
+    check("GET /api/templates marks a built catalogue template rebuildable",
+          st == 200 and win and win["state"] == "ready" and win["rebuildable"] is True)
+    st, _ = call("POST", "/api/templates/rebuild", playerjs, body=b'{"template":"win2025-server-x64-tpm-template"}')
+    check("rebuild is admin-only -> 403", st == 403)
+    st, _ = call("POST", "/api/templates/rebuild", js, body=b'{"template":"not-a-real-template"}')
+    check("rebuild rejects a template outside the catalogue -> 400", st == 400)
+    st, body = call("POST", "/api/templates/rebuild", js, body=b'{"template":"win2025-server-x64-tpm-template"}')
+    check("admin rebuild of a catalogue template -> 200 with a message",
+          st == 200 and bool(json.loads(body).get("message")))
 
     print(f"\n{'PASS' if not FAILS else 'FAIL: ' + ', '.join(FAILS)}")
     sys.exit(1 if FAILS else 0)

@@ -225,6 +225,7 @@ main { max-width: 1440px; margin: 0 auto; padding: var(--gutter); position: rela
 .btn-wide { width: 100%; min-height: 52px; font-size: 1.12rem; letter-spacing: 0.03em; }
 .btn-sm { min-height: 30px; padding: 4px 11px; font-size: 0.85rem; box-shadow: none; }
 .btn-sm .ico { width: 1em; height: 1em; }
+td.row-actions { text-align: right; white-space: nowrap; }
 
 /* ---------- fields and controls ---------- */
 .field { display: grid; gap: 6px; align-content: start; min-width: 0; }

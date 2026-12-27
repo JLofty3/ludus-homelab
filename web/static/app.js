@@ -2347,7 +2347,7 @@
     const logDetails = h("details", { class: "panel" }, h("summary", {}, h("h3", { text: "Build log" })), logBox);
     shell("templates", h("div", { class: "detail" },
       h("div", { class: "field" }, h("h1", { text: "Templates" }),
-        h("p", { class: "muted", text: "Each operating system is installed once from its official ISO, then every lab clones it. Windows takes about an hour; Linux 10-20 minutes." })),
+        h("p", { class: "muted", text: "Each operating system is installed once from its official ISO, then every lab clones it. Windows takes about an hour; Linux 10-20 minutes. Rebuild re-images one from scratch if it ever goes bad — running labs aren't affected." })),
       table, add, logDetails));
 
     const loadLog = async () => {
@@ -2373,11 +2373,12 @@
         text: notBuilt.length ? `Build ${plural(notBuilt.length, "template")} that ${notBuilt.length === 1 ? "isn't" : "aren't"} built` : "Everything is built or building" });
       all.addEventListener("click", () => act(all, async () => { toast((await api("POST", "/api/templates/build", { all: true })).message); await draw(); }, "Starting"));
       table.replaceChildren(h("div", { class: "detail-head" }, h("h3", { text: "On this node" }), all),
-        scrollTable(h("thead", {}, h("tr", {}, ["Operating system", "Template", "Status"].map((t) => h("th", { text: t })))),
+        scrollTable(h("thead", {}, h("tr", {}, ["Operating system", "Template", "Status"].map((t) => h("th", { text: t })).concat(h("th", { "aria-label": "Actions" })))),
           h("tbody", {}, d.templates.map((t) => h("tr", {}, h("td", {}, h("span", { class: "vm-name" }, logo(osKey(t.template), "k-" + (osKey(t.template) === "windows" ? "windows" : osKey(t.template) === "kali" ? "kali" : "linux")), h("span", { text: t.label }))), h("td", { class: "muted", text: t.template }),
             h("td", {}, t.state === "building" ? buildBar(t)
               : h("span", { class: "state " + (t.state === "ready" ? "state-ready" : "state-missing"),
-                text: t.state === "ready" ? "Ready" : "Not built" })))))));
+                text: t.state === "ready" ? "Ready" : "Not built" })),
+            h("td", { class: "row-actions" }, templateAction(t, draw)))))));
 
       if (d.available.length) {
         const select = h("select", { id: "add-template" }, d.available.map((t) => h("option", { value: t.template, text: t.label })));
@@ -2402,6 +2403,26 @@
     if (s < 60) return s + "s";
     const m = Math.floor(s / 60);
     return m < 60 ? m + "m" : Math.floor(m / 60) + "h " + String(m % 60).padStart(2, "0") + "m";
+  }
+
+  // Per-row template action: Build a missing one, or Rebuild a ready one (admins only,
+  // and only templates BASTION can get back). Nothing while it's already building.
+  function templateAction(t, redraw) {
+    if (t.state === "not built") {
+      const b = h("button", { class: "btn btn-sm", type: "button", text: "Build" });
+      b.addEventListener("click", () => act(b, async () => {
+        toast((await api("POST", "/api/templates/build", { templates: [t.template] })).message);
+        await redraw();
+      }, "Starting"));
+      return b;
+    }
+    if (t.state === "ready" && state.admin && t.rebuildable) {
+      return confirmButton("Rebuild", "Rebuild — sure?", "btn-sm", (b) => act(b, async () => {
+        toast((await api("POST", "/api/templates/rebuild", { template: t.template })).message);
+        await redraw();
+      }, "Starting"));
+    }
+    return null;
   }
 
   function buildBar(t) {

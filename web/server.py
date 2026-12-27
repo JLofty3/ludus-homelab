@@ -2466,7 +2466,12 @@ def templates_payload():
     now = time.time()
     installed = []
     for name, state in sorted(states.items(), key=lambda kv: core.os_label(kv[0])):
-        row = {"template": name, "label": core.os_label(name), "state": state}
+        # Rebuildable = BASTION knows how to get this template back after removing it
+        # (built-ins and Bad Sector Labs source templates). Hand-added custom templates
+        # outside the catalog don't get a Rebuild button, so we never drop one we can't
+        # restore.
+        row = {"template": name, "label": core.os_label(name), "state": state,
+               "rebuildable": name in known}
         if state == "building":
             start = _BUILD_SINCE.setdefault(name, now)
             total = max(60, core.typical_template_minutes(name) * 60)
@@ -2495,6 +2500,23 @@ def start_templates(body):
             raise ApiError(400, "Pick templates from the list.")
     try:
         message = core.start_template_builds(names, states)
+    except core.LudusError as exc:
+        raise ApiError(502, str(exc))
+    finally:
+        CACHE.drop("templates")
+    return {"message": message}
+
+
+def rebuild_template(body):
+    """Re-image a single already-built template (removes it, then builds it fresh)."""
+    name = str(body.get("template") or "")
+    known = {t for entries in core.OS_CATALOGS.values() for _, t in entries}
+    if not TEMPLATE_NAME_RE.match(name) or name not in known:
+        raise ApiError(400, "Pick a template from the list.")
+    if core.template_states().get(name) is None:
+        raise ApiError(404, f"{core.os_label(name)} isn't installed on this node.")
+    try:
+        message = core.rebuild_template(name)
     except core.LudusError as exc:
         raise ApiError(502, str(exc))
     finally:
@@ -2709,6 +2731,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         ("GET", r"/api/templates", "templates", True),
         ("GET", r"/api/templates/log", "templates_log", True),
         ("POST", r"/api/templates/build", "templates_build", True),
+        ("POST", r"/api/templates/rebuild", "templates_rebuild", True),
         ("GET", r"/api/wireguard", "wireguard", True),
         ("GET", r"/api/updates", "updates", True),
         ("GET", r"/api/about", "about", True),
@@ -3027,6 +3050,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def api_templates_build(self, user):
         self._json(200, start_templates(self._body()))
+
+    def api_templates_rebuild(self, user):
+        # Destructive and node-wide (it removes the image before rebuilding), so admin-only.
+        if not self._is_admin():
+            raise ApiError(403, "Only the admin account can rebuild templates.")
+        self._json(200, rebuild_template(self._body()))
 
     def api_wireguard(self, user):
         try:

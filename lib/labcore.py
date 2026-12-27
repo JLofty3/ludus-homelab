@@ -20,7 +20,7 @@ import labscenario
 
 import yaml
 
-VERSION = "1.47.0"
+VERSION = "1.48.0"
 LUDUS = os.environ.get("LUDUS_BIN", "ludus")
 KEY_FILES = [p for p in (os.environ.get("LAB_KEY_FILE"), "/root/.config/ludus-lab/env", "/etc/ludus-lab/env") if p]
 DEFAULT_ROUTER_TEMPLATE = "debian-13-x64-server-template"
@@ -2022,6 +2022,31 @@ def start_template_builds(names, states=None):
         ludus("source", "add", bsl_source_id(), "--templates", ",".join(unknown))
     ludus("templates", "build", "-n", ",".join(to_build))
     return f"Started building {len(to_build)} template{'s' if len(to_build) != 1 else ''}."
+
+
+def rebuild_template(name):
+    """Re-image one already-built template from scratch. `templates build` on its own
+    skips a template that's already built, so to rebuild we remove the built image first
+    and then build it again. Ludus deploys range VMs as full clones, so removing and
+    rebuilding a template never touches a running range - only the next deploy picks up
+    the fresh image. The usual reason to do this is a Windows image captured in a bad
+    state (e.g. a pending servicing/reboot that makes DC promotion fail with exit 15):
+    a fresh build runs Windows Update to completion and seals it clean.
+
+    Only call this for templates in OS_CATALOGS (built-ins and Bad Sector Labs source
+    templates), which `templates rm` can safely drop and `start_template_builds` can get
+    back - re-adding from the source if rm also removed the template directory."""
+    states = template_states()
+    if name not in states:
+        raise LudusError(f"{name} isn't installed on this node.")
+    if states.get(name) == "building":
+        return "That template is already building."
+    # Drop the built image (and, for source templates, the directory) so the build below
+    # actually re-images it instead of seeing it as already done.
+    ludus("templates", "rm", "-n", name)
+    message = start_template_builds([name], template_states())
+    return "Rebuilding now - this re-images it from scratch and takes a while." \
+        if message.startswith("Started") else message
 
 
 def list_ranges():
