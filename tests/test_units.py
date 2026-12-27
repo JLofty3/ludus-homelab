@@ -255,6 +255,24 @@ class DomainPopulation(unittest.TestCase):
         self.assertNotIn("homelab_choco_software", by["r-dc01"])    # software never on the DC
         self.assertIn("homelab_choco_software", by["r-ws01"])
 
+    def test_no_role_uses_nonexistent_scheduled_task_module(self):
+        import glob
+        # win_scheduled_task lives in community.windows, NOT ansible.windows. A role that
+        # writes ansible.windows.win_scheduled_task fails the whole build at parse time
+        # ("couldn't resolve module/action"), which bit the (now mandatory) wallpaper role.
+        for path in glob.glob(os.path.join(ROOT, "source/ansible/roles/*/tasks/*.yml")):
+            with open(path) as fh:
+                self.assertNotIn("ansible.windows.win_scheduled_task", fh.read(),
+                                 f"{path}: win_scheduled_task is in community.windows, not ansible.windows")
+
+    def test_mandatory_wallpaper_role_needs_no_galaxy_collection(self):
+        # The wallpaper role runs on every Windows box, so it must not depend on a Galaxy
+        # collection (community.*) being installed - it registers its logon task with
+        # built-in PowerShell instead.
+        with open(os.path.join(ROOT, "source/ansible/roles/homelab_wallpaper/tasks/main.yml")) as fh:
+            code = "\n".join(ln for ln in fh if not ln.lstrip().startswith("#"))   # ignore comments
+        self.assertNotIn("community.", code)
+
     def test_old_controls_are_gone(self):
         # the manual AD controls were removed in favour of automatic population
         self.assertNotIn("ad_users", core.ADDON_KEYS)
