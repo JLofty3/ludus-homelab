@@ -90,10 +90,13 @@ connected and points you at your first lab, service, or shared login.
 
 ## On your phone
 
-The GUI is responsive and installs to a phone home screen. On the node's address
-in Safari (iOS) or Chrome (Android), use **Share -> Add to Home Screen**: it gets
-its own icon and opens full-screen like an app, so you can power labs on and off,
-watch a build, or check the node from the sofa.
+The GUI is responsive and installs to a phone home screen. The quickest way onto
+it is the **QR code on the Connect page** — scan it from your desktop with your
+phone's camera and it opens straight to BASTION. Then use **Add to Home Screen**
+(a button on that same panel, or Safari's Share menu on iOS): it gets its own icon
+and opens full-screen like an app, so you can power labs on and off, watch a build,
+or check the node from the sofa. Tick **Keep me signed in** at the sign-in screen
+and the session sticks around (it even survives a server restart or update).
 
 On a phone it behaves like a native app: a **bottom tab bar** (Labs, Missions,
 Build, Connect, and More) within thumb reach, the machine and template tables

@@ -69,6 +69,7 @@ LAB_UPDATE_TRIGGER = os.environ.get("LAB_UPDATE_TRIGGER", "")
 LAB_UPDATE_CMD = os.environ.get("LAB_UPDATE_CMD", "sudo lab-update")
 TMP_DIR = os.environ.get("LAB_WEB_TMP", "/var/lib/ludus-lab/tmp")
 SESSION_TTL = 12 * 3600
+REMEMBER_TTL = 30 * 24 * 3600   # "Keep me signed in" - handy on a phone you trust
 MAX_BODY = 64 * 1024
 COOKIE = "lab_session"
 LAB_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
@@ -200,13 +201,14 @@ def note_failure(ip):
         FAILURES[ip].append(time.time())
 
 
-def new_session(user, admin=False):
+def new_session(user, admin=False, ttl=SESSION_TTL):
     token = secrets.token_urlsafe(32)
     with SESSIONS_LOCK:
         now = time.time()
         for t in [t for t, s in SESSIONS.items() if s["expires"] < now]:
             del SESSIONS[t]
-        SESSIONS[token] = {"user": user, "admin": bool(admin), "expires": now + SESSION_TTL}
+        SESSIONS[token] = {"user": user, "admin": bool(admin), "expires": now + ttl}
+    _save_sessions()
     return token
 
 
@@ -241,6 +243,40 @@ SETUP_FLAG = os.path.join(STATE_HOME, "setup-done")
 ACTIVITY_FILE = os.path.join(STATE_HOME, "activity.jsonl")
 ACCOUNTS_LOCK = threading.Lock()
 ACTIVITY_LOCK = threading.Lock()
+
+# Sessions persist to a root-only file (0600, like accounts) so "Keep me signed in"
+# survives a server restart or an update - otherwise every `lab-update` would sign
+# everyone out. Best-effort: if the file can't be written the sessions just stay
+# in-memory, exactly as before.
+SESSIONS_STORE = ops.Store(os.path.join(STATE_HOME, "sessions.json"))
+
+
+def _save_sessions():
+    with SESSIONS_LOCK:
+        snap = {t: dict(s) for t, s in SESSIONS.items()}
+
+    def write(data):
+        data.clear()
+        data.update(snap)
+    try:
+        SESSIONS_STORE.update(write)
+    except Exception:   # noqa: BLE001 - persistence is a nicety, never fatal
+        pass
+
+
+def _load_sessions():
+    now = time.time()
+    try:
+        data = SESSIONS_STORE.read()
+    except Exception:   # noqa: BLE001
+        return
+    with SESSIONS_LOCK:
+        for token, s in data.items():
+            if isinstance(s, dict) and isinstance(s.get("expires"), (int, float)) and s["expires"] > now:
+                SESSIONS[token] = {"user": s.get("user"), "admin": bool(s.get("admin")), "expires": s["expires"]}
+
+
+_load_sessions()
 
 
 def load_accounts():
@@ -2783,6 +2819,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         body = self._body()
         username = str(body.get("username") or "").strip()
         password = str(body.get("password") or "")
+        ttl = REMEMBER_TTL if body.get("remember") else SESSION_TTL
         if not username or not password:
             return self._error(400, "Enter your username and password.")
         # A bare username that matches an account the admin created signs in locally.
@@ -2792,8 +2829,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if verify_password(password, accounts[bare].get("password") or {}):
                 with FAILURES_LOCK:
                     FAILURES.pop(ip, None)
-                token = new_session(bare, admin=False)
-                return self._json(200, {"user": bare, "admin": False}, {"Set-Cookie": self._cookie_header(token, SESSION_TTL)})
+                token = new_session(bare, admin=False, ttl=ttl)
+                return self._json(200, {"user": bare, "admin": False}, {"Set-Cookie": self._cookie_header(token, ttl)})
             note_failure(ip)
             return self._error(401, "That username and password weren't accepted.")
         # Otherwise it's the Proxmox admin path (root or a Ludus admin).
@@ -2810,8 +2847,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._error(401, "That username and password weren't accepted.")
         with FAILURES_LOCK:
             FAILURES.pop(ip, None)
-        token = new_session(full, admin=True)
-        self._json(200, {"user": full, "admin": True}, {"Set-Cookie": self._cookie_header(token, SESSION_TTL)})
+        token = new_session(full, admin=True, ttl=ttl)
+        self._json(200, {"user": full, "admin": True}, {"Set-Cookie": self._cookie_header(token, ttl)})
 
     def api_accounts(self, user):
         if not self._is_admin():
@@ -2836,6 +2873,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         token = self._cookie(COOKIE)
         with SESSIONS_LOCK:
             SESSIONS.pop(token, None)
+        _save_sessions()
         self._json(200, {"ok": True}, {"Set-Cookie": self._cookie_header("", 0)})
 
     def api_overview(self, user):

@@ -435,6 +435,32 @@
   // a single tick for ordinary feedback, a short pattern for a success.
   function haptic(pattern) { try { if (navigator.vibrate) navigator.vibrate(pattern); } catch { /* unsupported */ } }
 
+  // Chrome/Android fires this before offering "Install app"; stash it so our own
+  // button can trigger the native prompt. iOS/Safari never fires it (we show steps).
+  let deferredInstall = null;
+  window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); deferredInstall = e; });
+  const isStandalone = () => (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true;
+
+  // Build a QR code for `text` as an inline SVG (white quiet-zone + dark modules, so
+  // it scans in either theme). Returns null if qr.js didn't load or the text won't fit.
+  function qrSvg(text, px) {
+    const m = window.qrMatrix && window.qrMatrix(text);
+    if (!m) return null;
+    const border = 3, size = m.size + border * 2;
+    let d = "";
+    for (let y = 0; y < m.size; y++) for (let x = 0; x < m.size; x++) if (m.rows[y][x]) d += `M${x + border} ${y + border}h1v1h-1z`;
+    const svg = document.createElementNS(SVGNS, "svg");
+    svg.setAttribute("viewBox", `0 0 ${size} ${size}`);
+    svg.setAttribute("width", px || 180); svg.setAttribute("height", px || 180);
+    svg.setAttribute("class", "qr"); svg.setAttribute("role", "img"); svg.setAttribute("aria-label", `QR code for ${text}`);
+    const bg = document.createElementNS(SVGNS, "rect");
+    bg.setAttribute("width", size); bg.setAttribute("height", size); bg.setAttribute("rx", "1"); bg.setAttribute("fill", "#ffffff");
+    const path = document.createElementNS(SVGNS, "path");
+    path.setAttribute("d", d); path.setAttribute("fill", "#0b1220");
+    svg.append(bg, path);
+    return svg;
+  }
+
   function toast(message, kind) {
     const t = h("div", { class: "toast" + (kind === "bad" ? " bad" : ""), text: message });
     toasts.append(t);
@@ -676,6 +702,7 @@
   function viewSignin(message) {
     const user = h("input", { type: "text", id: "u", name: "username", autocomplete: "username", required: true, autocapitalize: "none", spellcheck: "false" });
     const pass = h("input", { type: "password", id: "p", name: "password", autocomplete: "current-password", required: true });
+    const remember = h("input", { type: "checkbox", id: "remember", checked: true });
     const err = h("p", { class: "error", role: "alert", text: message || "" });
     const submit = h("button", { class: "btn btn-build btn-wide", type: "submit", text: "Sign in" });
     const form = h("form", { class: "auth-card reveal", "aria-labelledby": "signin-title" },
@@ -683,6 +710,8 @@
       h("p", { class: "muted", text: "Use your Proxmox account — root, or your Ludus admin user." }),
       h("div", { class: "field" }, h("label", { for: "u", text: "Username" }), user),
       h("div", { class: "field" }, h("label", { for: "p", text: "Password" }), pass),
+      h("label", { class: "auth-remember", for: "remember" }, remember,
+        h("span", { text: "Keep me signed in on this device" })),
       err, submit,
       h("p", { class: "auth-foot", text: "Runs entirely on your own node." }));
     form.addEventListener("submit", async (ev) => {
@@ -690,7 +719,7 @@
       err.textContent = "";
       await act(submit, async () => {
         try {
-          const r = await api("POST", "/api/login", { username: user.value.trim(), password: pass.value });
+          const r = await api("POST", "/api/login", { username: user.value.trim(), password: pass.value, remember: remember.checked });
           state.user = r.user;
           pass.value = "";
           await start();
@@ -2673,6 +2702,7 @@
       ["Kali desktop in a browser", "kali", "password"]];
     shell("connect", h("div", { class: "detail" },
       h("h1", { text: "Connect to your labs" }),
+      phoneAccessPanel(),
       h("div", { class: "panel" },
         h("h3", { text: "1. Get on the lab network" }),
         h("p", { text: "Every lab sits on its own private network inside the node. WireGuard puts your computer on those networks." }),
@@ -2808,6 +2838,45 @@
     })();
 
     return panel;
+  }
+
+  // "Open BASTION on your phone": scan the QR from a desktop to land on the GUI, then
+  // add it to the home screen. On a phone the QR is moot but the install hint matters.
+  function phoneAccessPanel() {
+    const origin = location.origin + "/";
+    const qr = qrSvg(origin, 190);
+    const shortUrl = origin.replace(/^https?:\/\//, "").replace(/\/$/, "");
+    const url = h("span", { class: "copyable qr-url", title: "Copy", onclick: () => copy(origin), text: shortUrl });
+    let action;
+    if (isStandalone()) {
+      action = h("p", { class: "help", text: "You're in the installed app — nice." });
+    } else {
+      const iOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+      const btn = h("button", { class: "btn btn-build", type: "button" }, icon("download"), " Add to Home Screen");
+      btn.addEventListener("click", async () => {
+        if (deferredInstall) {
+          deferredInstall.prompt();
+          try { await deferredInstall.userChoice; } catch { /* dismissed */ }
+          deferredInstall = null;
+        } else {
+          toast(iOS ? "In Safari: tap Share, then “Add to Home Screen”." : "Open your browser menu and choose “Install app” / “Add to Home Screen”.");
+        }
+      });
+      action = h("div", {}, h("div", { class: "toolbar" }, btn),
+        h("p", { class: "help", text: iOS
+          ? "On iPhone/iPad, open this address in Safari, tap the Share button, then “Add to Home Screen”. It then opens full-screen like an app."
+          : "Tap the button, or use your browser’s “Install app” / “Add to Home Screen”. It then opens full-screen like an app." }));
+    }
+    return h("div", { class: "panel qr-panel" },
+      h("h3", {}, icon("phone"), " Open BASTION on your phone"),
+      h("div", { class: "qr-wrap" },
+        qr ? h("div", { class: "qr-card" }, qr) : null,
+        h("div", { class: "qr-side" },
+          h("p", { text: qr
+            ? "Point your phone’s camera at this code to open BASTION, then add it to your home screen."
+            : "Open this address on your phone, then add it to your home screen." }),
+          h("div", { class: "qr-addr" }, h("span", { class: "cxn-k", text: "Address" }), url),
+          action)));
   }
 
   function certPanel() {

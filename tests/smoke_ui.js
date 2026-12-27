@@ -264,6 +264,15 @@ async function step(name, page, fn) {
     const after = await read();
     if (JSON.stringify(after) !== JSON.stringify(before)) throw new Error("picking Ice did not restore the original look");
   });
+  await step("connect: QR code renders", p, async () => {
+    await p.goto(`${BASE}/static/index.html#/connect`, { waitUntil: "networkidle" });
+    await p.waitForSelector(".qr-panel");
+    const modules = await p.locator(".qr-panel svg.qr path").count();
+    if (modules < 1) throw new Error("QR code did not render (qr.js not loaded?)");
+    const size = await p.evaluate(() => { const m = window.qrMatrix && window.qrMatrix("https://example.test/"); return m ? m.size : 0; });
+    if (size < 21) throw new Error(`qrMatrix returned an invalid size: ${size}`);
+  });
+
   await step("phone bottom tab bar + More sheet", p, async () => {
     await p.setViewportSize({ width: 390, height: 844 });
     await p.goto(`${BASE}/static/index.html#/labs`, { waitUntil: "networkidle" });
